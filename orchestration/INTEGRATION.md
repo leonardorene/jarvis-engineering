@@ -63,3 +63,20 @@ Open, not fixed (recorded as limitations):
 - e2e validation covers only the declared profile gates (not extra mission gates such as `core_e2e`); recovery restores a hard-coded synthetic value, so it proves tamper detection, not checkpoint-backed restoration; the reserve scenario depends on registry row order.
 - install hashes the staged copy as its own baseline (no source-to-copy proof).
 - `examples/providers-2026-11-29.json` (from v0.4) holds operator account-usage metadata; operator to decide whether to sanitize before any public release.
+
+## Multiprovider validation (2026-11-29, one attempt each, disposable repo `/tmp/jarvis-disposable-v1`, not committed)
+Routing: trigger = scheduled launchd continuation; decision = Codex admitted on fresh telemetry (5h 0%, 7d 31%, reserve intact), model gpt-6.2-sol High; transfer and continuity recorded separately below. Claude: weekly 100%, not used. Copilot: no telemetry (not used for quota decisions).
+| Capability | Evidence | Status |
+| --- | --- | --- |
+| Delegation Copilot → Codex | agent `deb9335a` created and briefed; did work | LIVE_SIMULATED |
+| Automatic return Codex → coordinator | replies delivered as agent messages (review, part 1 verdict) | LIVE_SIMULATED |
+| Shared memory across providers | Codex recovered memory id `b5bed1d178a4872ff281` and label from the vault; the bootstrap CLI reports the worktree as unmapped (limitation) | LIVE_SIMULATED |
+| Cooperative ownership transfer | Codex checkpoint `b98e044` + CHECKPOINT.json; sha256 of calc.py verified by Copilot, then Copilot continued `mul` on `copilot-part2` (`06e9a79`); Codex independently confirmed add unchanged and hash match | LIVE_SIMULATED |
+| Continuity from verifiable checkpoint | same as above, 2/2 tests | LIVE_SIMULATED |
+| Controlled interruption | Codex stopped mid-run after 1 of 3 commits (`139ed1f`); tree clean, fsck clean, no further commits | LIVE_SIMULATED |
+| Isolated recovery | `copilot-recover` worktree from `codex-int`, finished div (`a2e0b13`); original branch untouched | LIVE_SIMULATED |
+| Independent cross-provider review | Codex reviewed PR #7; findings fixed/recorded above | LIVE_SIMULATED |
+No capability is LIVE_REAL (synthetic repos only). Codex-side token counts unavailable; observed ambient quota 0% → 4% (5h window) over the review and checkpoint task. Human interventions this phase: none. Failures: none unplanned; the interruption was a planned test, not a provider outage.
+
+## Release Candidate notes (for human approval; nothing published)
+Scope: PR #7 branch `codex/jarvis-integration-candidate` (contains PRs #4, #5, #6). Pending before RC: operator decides merge order of #3–#7 and sanitization of the providers example; open limitations above; validation on real projects.
