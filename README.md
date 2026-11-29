@@ -36,3 +36,7 @@ python3 installer/install.py rollback --home /path/to/home --backup /path/from/i
 ```
 
 The Traycer integration evidence was supplied by the owner: automatic persistence of a decision, independent Traycer recovery, standalone Codex CLI recovery, preserved confirmed status, and no reported recovery write. The private decision, identifier, personal paths, transcripts, and vault contents are excluded. Native SessionEnd, cross-workspace scope routing, and real Claude interoperability remain open follow-ups.
+
+## v0.2.1 installer candidate
+
+The isolated installer patch preserves existing hook metadata, unrelated commands and command attributes on upgrade. It avoids rewriting identical target bytes, refuses ambiguous duplicate Jarvis hooks, and checks all current targets and backup hashes before rollback so later edits are not overwritten. Tests use temporary homes only. This branch is not installed or released.
