@@ -137,11 +137,13 @@
    },
    "status": "Todo",
    "statusType": "unstarted",
-   "labels": [],
+   "labels": [
+    "repo:docs"
+   ],
    "assignee": null,
    "parentId": null,
    "url": "https://tracker.example.invalid/issue/SNL-6",
-   "description": "## Acceptance criteria\n- A works\n",
+   "description": "## Scope\n- `docs/cycle-6`\n\n## Acceptance criteria\n- 6 works\n",
    "relations": {
     "blocks": [],
     "blockedBy": [
@@ -161,11 +163,13 @@
    },
    "status": "Todo",
    "statusType": "unstarted",
-   "labels": [],
+   "labels": [
+    "repo:docs"
+   ],
    "assignee": null,
    "parentId": null,
    "url": "https://tracker.example.invalid/issue/SNL-7",
-   "description": "## Acceptance criteria\n- B works\n",
+   "description": "## Scope\n- `docs/cycle-7`\n\n## Acceptance criteria\n- 7 works\n",
    "relations": {
     "blocks": [],
     "blockedBy": [
@@ -209,12 +213,13 @@
    "status": "Todo",
    "statusType": "unstarted",
    "labels": [
-    "Product"
+    "Product",
+    "repo:docs"
    ],
    "assignee": null,
    "parentId": null,
    "url": "https://tracker.example.invalid/issue/SNL-9",
-   "description": "## Acceptance criteria\n- Copy approved\n"
+   "description": "## Scope\n- `docs/copy`\n\n## Acceptance criteria\n- Copy approved\n"
   },
   {
    "id": "SNL-10",

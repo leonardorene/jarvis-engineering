@@ -26,6 +26,7 @@
   "integration",
   "e2e",
   "core_e2e",
-  "client_e2e"
+  "client_e2e",
+  "independent_review"
  ]
 }
