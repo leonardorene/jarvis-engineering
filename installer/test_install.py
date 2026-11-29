@@ -63,6 +63,19 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(config.read_text(),'{"user":"new"}')
             self.assertEqual(core.read_bytes(),before)
 
+    def test_rollback_accepts_backup_without_installed_hash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp)/'home'; home.mkdir()
+            core=home/'.agents/jarvis-memory/jarvis_memory.py'; core.parent.mkdir(parents=True); core.write_text('old')
+            installed=json.loads(self.run_cli(home,'install')); manifest=Path(installed['backup'])/'manifest.json'
+            data=json.loads(manifest.read_text())
+            for record in data['files']: record.pop('installed_sha256')
+            manifest.write_text(json.dumps(data))
+            self.run_cli(home,'rollback','--backup',installed['backup']); self.assertEqual(core.read_text(),'old')
+            self.run_cli(home,'install'); core.write_text('edited')
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_cli(home,'rollback','--backup',installed['backup'])
+
     def test_ambiguous_owned_hooks_fail_before_install(self):
         with tempfile.TemporaryDirectory() as temp:
             home=Path(temp)/'home'; home.mkdir()

@@ -77,6 +77,12 @@ def atomic_bytes(path, content, mode=0o600):
 def files(home):
     return [home/'.agents/jarvis-memory/jarvis_memory.py',home/'.codex/hooks.json',home/'.claude/settings.json']
 
+def build_updates(source,targets):
+    updates=[source.read_bytes()]
+    for path,provider in zip(targets[1:],('codex','claude')):
+        updates.append((json.dumps(update_config(path,provider,targets[0]),indent=2,ensure_ascii=False)+'\n').encode())
+    return updates
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('action',choices=['preflight','dry-run','install','verify','rollback'])
@@ -88,11 +94,17 @@ def main():
         manifest=json.loads((a.backup/'manifest.json').read_text())
         if manifest['home'] != str(home): raise ValueError('backup target mismatch')
         # Check all targets before changing any; preserve edits made after install.
+        legacy=None
         for i,path in enumerate(targets):
             record=manifest['files'][i]
             previous=record['sha256'] if record['existed'] else None
             current=digest(path) if path.exists() else None
-            if current not in (previous,record.get('installed_sha256')):
+            installed=record.get('installed_sha256')
+            if installed is None:
+                # Pre-v0.2.1 backups did not record the installed hash; accept only what this installer would write.
+                if legacy is None: legacy=[hashlib.sha256(c).hexdigest() for c in build_updates(ROOT/'memory-core/jarvis_memory.py',targets)]
+                installed=legacy[i]
+            if current not in (previous,installed):
                 raise ValueError(f'rollback conflict: {path}')
             if record['existed'] and digest(a.backup/str(i))!=record['sha256']:
                 raise ValueError('backup integrity failure')
@@ -107,9 +119,7 @@ def main():
     source=ROOT/'memory-core/jarvis_memory.py'
     if digest(source)!=hashlib.sha256(source.read_bytes()).hexdigest(): raise ValueError('source integrity failure')
     script=targets[0]
-    updates=[source.read_bytes()]
-    for path,provider in zip(targets[1:],('codex','claude')):
-        updates.append((json.dumps(update_config(path,provider,script),indent=2,ensure_ascii=False)+'\n').encode())
+    updates=build_updates(source,targets)
     if a.action in ('preflight','dry-run'):
         print(json.dumps({'version':VERSION,'action':a.action,'targets':[str(x) for x in targets],'existing':[x.exists() for x in targets],'source_sha256':digest(source)})); return
     if a.action=='verify':
