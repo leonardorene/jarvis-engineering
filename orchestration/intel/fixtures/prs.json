@@ -1,0 +1,57 @@
+[
+ {
+  "number": 10,
+  "title": "SNL-2 flutter scenarios",
+  "state": "OPEN",
+  "isDraft": true,
+  "headRefName": "codex/snl-2-scenarios",
+  "body": "Closes SNL-2",
+  "url": "https://vcs.example.invalid/pr/10",
+  "statusCheckRollup": [
+   {
+    "status": "IN_PROGRESS",
+    "conclusion": "",
+    "name": "ci"
+   }
+  ]
+ },
+ {
+  "number": 12,
+  "title": "SNL-12 wallet screen",
+  "state": "MERGED",
+  "isDraft": false,
+  "headRefName": "codex/snl-12-wallet",
+  "body": "SNL-12",
+  "url": "https://vcs.example.invalid/pr/12",
+  "statusCheckRollup": [
+   {
+    "conclusion": "SUCCESS",
+    "name": "ci"
+   }
+  ]
+ },
+ {
+  "number": 13,
+  "title": "SNL-13 attendance export",
+  "state": "MERGED",
+  "isDraft": false,
+  "headRefName": "codex/snl-13-export",
+  "body": "SNL-13",
+  "url": "https://vcs.example.invalid/pr/13",
+  "statusCheckRollup": [
+   {
+    "conclusion": "FAILURE",
+    "name": "ci"
+   }
+  ]
+ },
+ {
+  "number": 14,
+  "title": "Tweak build cache",
+  "state": "OPEN",
+  "isDraft": false,
+  "headRefName": "codex/build-cache",
+  "body": "No tracker reference.",
+  "url": "https://vcs.example.invalid/pr/14"
+ }
+]
