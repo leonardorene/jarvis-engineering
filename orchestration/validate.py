@@ -81,6 +81,20 @@ def validate(kind, data, now=None):
                 errors.append(f'metrics: {field} has no observed source')
         if data['started_at'] and data['ended_at'] and _time(data['ended_at']) < _time(data['started_at']):
             errors.append('metrics: end precedes start')
+    if kind == 'cost':
+        policy = json.loads((ROOT/'contracts/cost-policy.json').read_text())
+        if data['additional_cost_brl'] and not data['authorization_ref']:
+            errors.append('cost: additional spend without explicit authorization')
+        if data['provider_state'] == 'unavailable' and data['outcome'] != 'blocked':
+            errors.append('cost: provider unavailable, route elsewhere or block')
+        if data['attempts'] > policy['max_attempts']: errors.append('cost: attempt limit exceeded')
+        if data['rework_cycles'] > policy['max_rework_cycles']: errors.append('cost: rework limit exceeded')
+        for item in data['context']:
+            if item['used_tokens'] is None: continue
+            if not item['source_ref']: errors.append(f'cost: context {item["responsibility"]} usage has no source')
+            elif item['used_tokens'] > item['budget_tokens']: errors.append(f'cost: context {item["responsibility"]} over budget')
+        if data['outcome'] == 'complete' and not data['evidence_refs']:
+            errors.append('cost: completion without evidence')
     if kind == 'fallback':
         if data['attempt'] > data['max_attempts']: errors.append('fallback attempt limit exceeded')
         if data['previous_agent_id'] == data['new_executor']['agent_id']: errors.append('fallback executor unchanged')
@@ -197,7 +211,7 @@ def validate_metrics_against_execution(metrics, execution):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('kind', choices=('execution', 'metrics', 'fallback', 'route', 'handoff'))
+    parser.add_argument('kind', choices=('execution', 'metrics', 'fallback', 'route', 'cost', 'handoff'))
     parser.add_argument('file', type=Path)
     parser.add_argument('next_file', type=Path, nargs='?')
     parser.add_argument('--transfer', type=Path)

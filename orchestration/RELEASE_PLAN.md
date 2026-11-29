@@ -7,6 +7,7 @@ This branch is a review candidate. It does not activate anything in the operatio
 | Audit | Identify reusable Jarvis and native Traycer surfaces | v0.2.0 source and installed Traycer 1.5.4 CLI help; owner-reported live capabilities kept distinct | Done for design |
 | v0.2.1 installer | Preserve existing hook metadata and skip identical writes | Isolated temporary-home upgrade, reinstall, rollback tests | Simulated pass |
 | v0.3.0 contracts | Handoff, routing with quota, lifecycle, gates, metrics and fallback documented | JSON schemas, deterministic validator, fixture tests | Implemented offline |
+| Cost policy | Spend, provider, attempts, rework, context and evidence gates | `cost.schema.json`, `validate.py cost`, negative tests | Implemented offline |
 | Repository gates | Preserve 22 Memory Core tests and 11 harness cases; run contract tests | Local commands and CI workflow | Local pass; CI pending branch publication |
 | Native return | Delegate with reply thread; coordinator resumes after verified result | CLI surface identified only | Not run |
 | Native fallback | Stop, checkpoint, transfer owner, resume on new model | Contract and fixture gate only | Not run |
@@ -19,3 +20,5 @@ The branches are stacked: `codex/jarvis-v0.2.1-installer` targets `main`; `codex
 ## Recovery evidence (manual coordinator fallback)
 
 After the Codex rate-limit interruption, the coordinator recovered from branch state: 7 modified and 3 untracked files were preserved (nothing discarded or restarted), the 12 existing contract tests passed, and the interrupted work was completed with `contracts/cost-policy.json` plus a deterministic test. Difficulty: no handoff record existed, so state was inferred from git; the Knowledge Log and Linear SPT-94 (PR #104, merge 80c6bc1b, Done) are external and were not re-verified here. No rework of Codex output was needed. Capability status: *demonstrated* — offline contracts and tests; *reported* — SPT-94 delegation, review and PR #104 integration; *simulated* — fallback fixtures; *unproven* — native return and live fallback drills. No cost, token or quota figures were measured.
+
+Follow-up: the cost record validator and negative tests were added after `002494f`, and the recovery was written to the Jarvis Orchestrator Knowledge Log through the canonical Memory CLI after scope and duplicate checks.

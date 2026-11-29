@@ -26,6 +26,13 @@ def record():
     }
 
 
+def cost():
+    return {'contract_version':'1.0','task_id':'ISSUE-1','provider':'provider-a','provider_state':'usable',
+        'additional_cost_brl':0,'authorization_ref':None,'attempts':1,'rework_cycles':0,
+        'context':[{'responsibility':'executor','budget_tokens':1000,'used_tokens':None,'source_ref':None}],
+        'outcome':'complete','evidence_refs':['test/1']}
+
+
 class ContractsTests(unittest.TestCase):
     def test_routing_policy_has_all_factors_without_pinned_models(self):
         policy=json.loads((Path(__file__).resolve().parents[1]/'contracts/routing-policy.json').read_text())
@@ -42,6 +49,19 @@ class ContractsTests(unittest.TestCase):
         self.assertEqual(c['max_attempts'],3)
         self.assertEqual(c['unknown_cost_tokens_quota'],'null_never_estimated')
         self.assertTrue({'per_token_paid_api','additional_credits'}<=set(c['forbidden_without_explicit_authorization']))
+
+    def test_cost_record_rejects_policy_violations(self):
+        self.assertEqual(validate('cost',cost()),[])
+        cases=[({'additional_cost_brl':5},'additional spend'),({'provider_state':'unavailable'},'provider unavailable'),
+            ({'attempts':4},'attempt limit'),({'rework_cycles':3},'rework limit'),({'evidence_refs':[]},'without evidence')]
+        for change,text in cases:
+            with self.subTest(text):
+                self.assertTrue(any(text in e for e in validate('cost',{**cost(),**change})))
+        self.assertEqual(validate('cost',{**cost(),'additional_cost_brl':5,'authorization_ref':'owner/1'}),[])
+        over=cost(); over['context'][0].update(used_tokens=1001,source_ref='obs/1')
+        self.assertIn('cost: context executor over budget',validate('cost',over))
+        unsourced=cost(); unsourced['context'][0]['used_tokens']=10
+        self.assertIn('cost: context executor usage has no source',validate('cost',unsourced))
 
     def test_valid_handoff(self):
         self.assertEqual(validate('execution',record()),[])

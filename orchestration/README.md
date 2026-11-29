@@ -31,3 +31,18 @@ Before completion, map each mandatory acceptance criterion to a test or manual c
 `python3 -m unittest discover -s orchestration/tests -v` runs fixture-only semantic tests. `python3 orchestration/validate.py execution path/to/record.json` validates one sanitized record; `route`, `metrics` and `fallback` are also accepted. `python3 orchestration/validate.py handoff previous.json current.json --transfer fallback.json` checks continuity. See `SCENARIOS.md` for controlled native drills; no live provider or vault is contacted by this test suite.
 
 `contracts/cost-policy.json` makes cost-aware execution explicit: deterministic checks first, then the cheapest sufficient model with proportional reasoning, routed by availability/quota with authorized provider fallback, preventive checkpoints, per-responsibility context budgets, compact handoffs, reuse, risk-proportional review, justified parallelism, at most 3 attempts and 2 rework cycles. Target incremental cost is R$ 0 beyond existing subscriptions; paid per-token APIs, extra credits and dedicated services need explicit authorization. Unobserved cost, token or quota values stay `null`.
+
+## Cost policy enforcement
+
+`contracts/cost.schema.json` is the per-task compliance record; `python3 orchestration/validate.py cost record.json` checks it against `cost-policy.json`.
+
+| Rule | Checked by |
+| --- | --- |
+| Spend needs an authorization reference; attempt and rework limits; unavailable provider cannot proceed; completion needs evidence; context usage over budget (only when `used_tokens` has a `source_ref`) | Validator (deterministic, given the record) |
+| `route` admission freshness, null-unless-observed metrics, independent review, handoff and fallback gates | Existing validators |
+| Truthfulness of the recorded values, choice of cheapest sufficient model, reasoning level, risk-proportional review, justified parallelism, reuse of agents and context, preventive checkpoint timing | Coordinator judgment |
+| Actual spend, tokens, context size and quota consumption | Not provable without provider telemetry; record `null`, never estimate |
+
+## Starting a new Traycer session
+
+No orchestrator, daemon or service is added. In a new session the coordinator: (1) reads the policy files in `contracts/`; (2) records a `route` per candidate from Traycer's fresh catalog and quota view and admits only on `admit`; (3) keeps an `execution` record as the compact handoff and checkpoints it before quota exhaustion or an executor change; (4) fills a `cost` record and runs `validate.py` for `route`, `execution`, `cost` before declaring completion. Nothing here is activated in the operational installation.
