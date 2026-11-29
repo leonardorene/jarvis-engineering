@@ -278,33 +278,38 @@ def flush_pending(session_id: str | None = None, vault: Path = DEFAULT_VAULT,
     writer = writer or write_memory
     session_key = (hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:24]
                    if session_id else None)
-    with exclusive_lock(state_dir / "queue.lock"):
-        paths = (pending.glob(f"{session_key}-*.json") if session_key
-                 else pending.glob("*.json"))
-        processed = 0
-        for path in sorted(paths):
-            if processed >= max_items:
-                break
-            processed += 1
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-                if session_key and payload.get("session_key") != session_key:
+    # Per-session lock: flushes of different sessions must not queue behind each other's writes.
+    lock_path = state_dir / (f"queue-{session_key}.lock" if session_key else "queue.lock")
+    try:
+        with exclusive_lock(lock_path):
+            paths = (pending.glob(f"{session_key}-*.json") if session_key
+                     else pending.glob("*.json"))
+            processed = 0
+            for path in sorted(paths):
+                if processed >= max_items:
+                    break
+                processed += 1
+                try:
+                    payload = json.loads(path.read_text(encoding="utf-8"))
+                    if session_key and payload.get("session_key") != session_key:
+                        continue
+                    validated = validate_memory_item(payload["project"], payload["kind"],
+                                                     payload["title"], payload["body"],
+                                                     payload["source"], payload["status"])
+                    result = writer(validated["project"], validated["kind"], validated["title"],
+                                    validated["body"], validated["source"], vault=vault,
+                                    status=validated["status"])
+                    if result.get("duplicate"):
+                        counts["duplicates"] += 1
+                    else:
+                        counts["written"] += 1
+                    path.unlink(missing_ok=True)
+                except Exception:
+                    counts["failed"] += 1
                     continue
-                validated = validate_memory_item(payload["project"], payload["kind"],
-                                                 payload["title"], payload["body"],
-                                                 payload["source"], payload["status"])
-                result = writer(validated["project"], validated["kind"], validated["title"],
-                                validated["body"], validated["source"], vault=vault,
-                                status=validated["status"])
-                if result.get("duplicate"):
-                    counts["duplicates"] += 1
-                else:
-                    counts["written"] += 1
-                path.unlink()
-            except Exception:
-                counts["failed"] += 1
-                continue
-        counts["pending"] = sum(1 for _ in pending.glob("*.json"))
+    except TimeoutError:
+        pass  # items stay queued and are retried by the next flush
+    counts["pending"] = sum(1 for _ in pending.glob("*.json"))
     return counts
 
 
@@ -402,15 +407,16 @@ def write_memory(project: str, kind: str, title: str, body: str, source: str,
                 os.fsync(stream.fileno())
             os.chmod(temp_name, mode)
             os.replace(temp_name, target)
-            dir_fd = os.open(target.parent, os.O_RDONLY)
-            try:
-                os.fsync(dir_fd)
-            finally:
-                os.close(dir_fd)
         finally:
             if os.path.exists(temp_name):
                 os.unlink(temp_name)
-        return {"written": True, "duplicate": False, "id": digest, "path": str(target)}
+    # Directory fsync only makes the rename durable; it does not need to serialize other writers.
+    dir_fd = os.open(target.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+    return {"written": True, "duplicate": False, "id": digest, "path": str(target)}
 
 
 def search(cwd: Path, query: str, budget: int, vault: Path = DEFAULT_VAULT) -> str:

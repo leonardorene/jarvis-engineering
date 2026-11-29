@@ -157,6 +157,44 @@ class JarvisMemoryTests(unittest.TestCase):
         self.assertEqual(text.count("jarvis-id:"), 6)
         self.assertTrue(all(f"Decision {i}" in text for i in range(6)))
 
+    def test_slow_writes_in_distinct_sessions_do_not_convoy_on_the_queue_lock(self):
+        # Deterministic stand-in for slow CI fsync: each write takes 4x LOCK_WAIT_SECONDS.
+        state = Path(self.temp.name) / "state"
+        def slow_writer(*args, **kwargs):
+            time.sleep(jm.LOCK_WAIT_SECONDS * 4)
+            return jm.write_memory(*args, **kwargs)
+        def run(i):
+            event = self._event(session_id=f"session-{i}",
+                                message=self._marker(f"Decision {i}", f"Reusable result {i}."))
+            return jm.handle_auto_event(event, "stop", "codex", vault=self.vault,
+                                        state_dir=state, writer=slow_writer)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(run, range(3)))
+        self.assertTrue(all(r["status"] == "persisted" for r in results), results)
+
+    def test_lock_timeout_defers_without_raising_and_loses_nothing(self):
+        state = Path(self.temp.name) / "state"
+        log_lock = self.vault / "Projects" / "Sinali" / "Knowledge Log.md.lock"
+        event = self._event(message=self._marker())
+        with log_lock.open("a") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            result = jm.handle_auto_event(event, "stop", "codex", vault=self.vault, state_dir=state)
+        self.assertEqual((result["status"], result["pending"], result["failed"]), ("deferred", 1, 1))
+        end = dict(event, hook_event_name="SessionEnd")
+        jm.handle_auto_event(end, "session-end", "codex", vault=self.vault, state_dir=state)
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text()
+        self.assertEqual(text.count("jarvis-id:"), 1)
+
+    def test_queue_lock_timeout_defers_instead_of_raising(self):
+        state = Path(self.temp.name) / "state"
+        (state / "pending").mkdir(parents=True)
+        event = self._event(message=self._marker())
+        key = jm.hashlib.sha256(b"session-1").hexdigest()[:24]
+        with (state / f"queue-{key}.lock").open("a") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            result = jm.handle_auto_event(event, "stop", "codex", vault=self.vault, state_dir=state)
+        self.assertEqual((result["status"], result["pending"]), ("deferred", 1))
+
     def test_session_end_retries_a_checkpoint_left_by_writer_failure(self):
         state = Path(self.temp.name) / "state"
         event = self._event(message=self._marker())
