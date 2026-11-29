@@ -1,11 +1,12 @@
 import copy
 import json
+from datetime import datetime, timezone
 import sys
 from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from validate import validate, validate_transition
+from validate import validate, validate_handoff, validate_metrics_against_execution, validate_transition
 
 
 def record():
@@ -15,6 +16,7 @@ def record():
         'executor':{'provider':'provider-a','model':'model-a','reasoning':'medium','agent_id':'agent-a'},
         'ownership':{'coordinator_id':'agent-c','executor_id':'agent-a','reviewer_id':'agent-b'},
         'review':{'required':True,'status':'passed','evidence_ref':'review/1'},
+        'quality_profile':'service_logic',
         'worktree':{'path':'worktrees/example','branch':'topic/example','head':'abcdef012345'},
         'artifacts':[{'kind':'diff','ref':'git:abcdef012345'}],
         'evidence':[{'kind':'review','ref':'review/1','status':'observed'}, {'kind':'test','ref':'test/1','status':'observed'}],
@@ -32,6 +34,14 @@ class ContractsTests(unittest.TestCase):
             'availability','usage_limits','existing_context','historical_quality','independent_review'})
         self.assertEqual(policy['model_ids'],'resolve_from_current_traycer_catalog')
         self.assertEqual(policy['dispatch'],'traycer_native_only')
+
+    def test_cost_policy_is_zero_incremental_and_never_invents_values(self):
+        c=json.loads((Path(__file__).resolve().parents[1]/'contracts/cost-policy.json').read_text())
+        self.assertEqual(c['incremental_cost_brl'],0)
+        self.assertEqual(c['order'][0],'deterministic_execution')
+        self.assertEqual(c['max_attempts'],3)
+        self.assertEqual(c['unknown_cost_tokens_quota'],'null_never_estimated')
+        self.assertTrue({'per_token_paid_api','additional_credits'}<=set(c['forbidden_without_explicit_authorization']))
 
     def test_valid_handoff(self):
         self.assertEqual(validate('execution',record()),[])
@@ -66,28 +76,84 @@ class ContractsTests(unittest.TestCase):
     def test_fallback_requires_safe_transfer(self):
         data={'contract_version':'1.0','task_id':'ISSUE-1','reason':'usage_limit','attempt':1,
               'max_attempts':2,'previous_agent_id':'agent-a','previous_agent_stopped':False,
-              'previous_agent_status_ref':'status/1','checkpoint_ref':'checkpoint/1',
+              'previous_agent_status_ref':'status/1','previous_role_released':False,
+              'previous_release_ref':'release/1','checkpoint_ref':'checkpoint/1',
               'handoff_ref':'handoff/1','evidence_refs':['test/1'],
               'new_executor':{'agent_id':'agent-b','provider':'provider-b','model':'model-b','reasoning':None},
-              'new_owner_claim_verified':False,'state':'transferred'}
+              'new_owner_claim_verified':False,'new_claim_ref':'claim/1','state':'transferred'}
         self.assertTrue(any('transfer requires' in error for error in validate('fallback',data)))
-        data.update(previous_agent_stopped=True,new_owner_claim_verified=True)
+        data.update(previous_agent_stopped=True,previous_role_released=True,new_owner_claim_verified=True)
         self.assertEqual(validate('fallback',data),[])
         data['attempt']=3
         self.assertIn('fallback attempt limit exceeded',validate('fallback',data))
+        data['attempt']=1; data['max_attempts']=1000000
+        self.assertTrue(any('above maximum' in error for error in validate('fallback',data)))
 
     def test_unknown_metrics_are_null(self):
-        counts={'passed':0,'failed':0,'blocked':0,'pending':1,'waived':0,'not_applicable':0}
+        counts={'passed':None,'failed':None,'blocked':None,'pending':None,'waived':None,'not_applicable':None}
         data={'contract_version':'1.0','task_id':'ISSUE-1','provider':'provider-a','model':'model-a',
               'reasoning':None,'started_at':None,'ended_at':None,'elapsed_seconds':None,
-              'tokens_input':None,'tokens_output':None,'delegations':0,'human_interventions':0,
-              'review_cycles':0,'rework_cycles':0,'tests':copy.copy(counts),
-              'acceptance':copy.copy(counts),'outcome':'in_progress'}
+              'tokens_input':None,'tokens_output':None,'delegations':None,'human_interventions':None,
+              'review_cycles':None,'rework_cycles':None,'tests':copy.copy(counts),
+              'acceptance':copy.copy(counts),'outcome':'in_progress','artifacts':[],'measurements':[]}
         self.assertEqual(validate('metrics',data),[])
-        data['tokens_input']=-1
-        self.assertTrue(validate('metrics',data))
+        data['tokens_input']=42
+        self.assertIn('metrics: tokens_input has no observed source',validate('metrics',data))
         data['tokens_input']=None; data['started_at']='2026-11-29T10:00:00'
         self.assertIn('$.started_at: invalid date-time',validate('metrics',data))
+
+    def test_metrics_counts_must_match_execution_when_supplied(self):
+        counts={'passed':None,'failed':None,'blocked':None,'pending':None,'waived':None,'not_applicable':None}
+        data={'contract_version':'1.0','task_id':'ISSUE-1','provider':'provider-a','model':'model-a',
+              'reasoning':'medium','started_at':None,'ended_at':None,'elapsed_seconds':None,
+              'tokens_input':None,'tokens_output':None,'delegations':None,'human_interventions':None,
+              'review_cycles':None,'rework_cycles':None,'tests':copy.copy(counts),
+              'acceptance':copy.copy(counts),'outcome':'complete','artifacts':['results/1'],
+              'measurements':[{'field':'tests.passed','source_ref':'results/1','status':'observed'}]}
+        data['tests']['passed']=2
+        self.assertIn('metrics: tests.passed differs from execution',
+                      validate_metrics_against_execution(data,record()))
+
+    def test_route_rejects_unavailable_and_unknown_quota(self):
+        status={'state':'usable','source':'traycer_fresh','source_ref':'status/1',
+                'checked_at':'2026-11-29T10:00:00Z','valid_until':'2026-11-29T10:05:00Z'}
+        data={'contract_version':'1.0','task_id':'ISSUE-1','candidate':{'provider':'provider-a',
+              'model':'model-a','reasoning':None},'capabilities_supported':True,
+              'workspace_authorized':True,'availability':copy.copy(status),'quota':copy.copy(status),
+              'decision':'admit','rationale':'Matches task'}
+        now=datetime(2026,11,29,10,1,tzinfo=timezone.utc)
+        self.assertEqual(validate('route',data,now),[])
+        data['availability']['state']='unavailable'
+        self.assertIn('availability: not freshly verified usable',validate('route',data,now))
+        data['availability']['state']='usable'; data['quota']['state']='unknown'
+        self.assertIn('quota: not freshly verified usable',validate('route',data,now))
+        data['decision']='defer'
+        self.assertEqual(validate('route',data,now),[])
+
+    def test_handoff_preserves_refs_and_requires_verified_release(self):
+        old=record(); old['state']='validating'
+        new=copy.deepcopy(old); new['state']='handoff'
+        new['executor']['agent_id']='agent-b'; new['ownership']['executor_id']='agent-b'
+        new['ownership']['reviewer_id']='agent-r'
+        self.assertIn('executor changed without transfer',validate_handoff(old,new))
+        new['artifacts']=[]
+        self.assertIn('artifacts: existing references lost',validate_handoff(old,new))
+        new['artifacts']=copy.deepcopy(old['artifacts'])+[
+            {'kind':'checkpoint','ref':'checkpoint/1'},{'kind':'handoff','ref':'handoff/1'}]
+        new['evidence'] += [{'kind':'status','ref':ref,'status':'observed'} for ref in ('status/1','release/1','claim/1')]
+        transfer={'contract_version':'1.0','task_id':'ISSUE-1','reason':'usage_limit','attempt':1,
+                  'max_attempts':2,'previous_agent_id':'agent-a','previous_agent_stopped':True,
+                  'previous_agent_status_ref':'status/1','previous_role_released':True,
+                  'previous_release_ref':'release/1','checkpoint_ref':'checkpoint/1',
+                  'handoff_ref':'handoff/1','evidence_refs':['test/1'],
+                  'new_executor':{'agent_id':'agent-b','provider':'provider-b','model':'model-b','reasoning':None},
+                  'new_owner_claim_verified':True,'new_claim_ref':'claim/1','state':'transferred'}
+        self.assertEqual(validate_handoff(old,new,transfer),[])
+        transfer['previous_role_released']=False
+        self.assertTrue(validate_handoff(old,new,transfer))
+        transfer['previous_role_released']=True
+        new['quality_profile']='contract_only'
+        self.assertIn('quality profile changed during handoff',validate_handoff(old,new,transfer))
 
 
 if __name__=='__main__': unittest.main()

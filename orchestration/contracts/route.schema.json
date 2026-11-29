@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/jarvis/route/v1",
+  "title": "Jarvis native provider admission v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "task_id", "candidate", "capabilities_supported", "workspace_authorized", "availability", "quota", "decision", "rationale"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "task_id": {"type": "string", "minLength": 1},
+    "candidate": {"type": "object", "additionalProperties": false, "required": ["provider", "model", "reasoning"], "properties": {"provider": {"type": "string", "minLength": 1}, "model": {"type": "string", "minLength": 1}, "reasoning": {"type": ["string", "null"]}}},
+    "capabilities_supported": {"type": "boolean"},
+    "workspace_authorized": {"type": "boolean"},
+    "availability": {"$ref": "#/$defs/status"},
+    "quota": {"$ref": "#/$defs/status"},
+    "decision": {"enum": ["admit", "defer"]},
+    "rationale": {"type": "string", "minLength": 1}
+  },
+  "$defs": {
+    "status": {"type": "object", "additionalProperties": false, "required": ["state", "source", "source_ref", "checked_at", "valid_until"], "properties": {
+      "state": {"enum": ["usable", "unavailable", "unknown"]},
+      "source": {"enum": ["traycer_fresh", "traycer_cached", "unavailable"]},
+      "source_ref": {"type": ["string", "null"]},
+      "checked_at": {"type": ["string", "null"], "format": "date-time"},
+      "valid_until": {"type": ["string", "null"], "format": "date-time"}
+    }}
+  }
+}

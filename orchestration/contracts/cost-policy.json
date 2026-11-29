@@ -1,0 +1,18 @@
+{
+  "version": "1.0",
+  "incremental_cost_brl": 0,
+  "forbidden_without_explicit_authorization": ["per_token_paid_api", "additional_credits", "dedicated_service", "paid_infrastructure"],
+  "order": ["deterministic_execution", "sufficient_lowest_cost_model", "escalate_reasoning_or_model_on_failed_evidence"],
+  "reasoning": "proportional_to_complexity",
+  "routing": ["availability", "usage_limits", "authorized_provider_fallback"],
+  "preventive_checkpoint": "before_quota_exhaustion_or_executor_change",
+  "context_budget": "per_responsibility",
+  "handoff": "compact_with_artifact_refs_and_verifiable_evidence",
+  "reuse": ["agents", "context", "artifacts"],
+  "review": "proportional_to_risk",
+  "parallelism": "only_with_independent_scopes_and_quota_headroom",
+  "max_attempts": 3,
+  "max_rework_cycles": 2,
+  "efficiency_metric": "observed_measurements_per_accepted_delivery",
+  "unknown_cost_tokens_quota": "null_never_estimated"
+}
