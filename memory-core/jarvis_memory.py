@@ -22,7 +22,8 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_BUDGET = 10_000
 TOKEN_CHARS = 4
 KINDS = {"decision", "learning", "blocker", "handoff"}
-LOCK_WAIT_SECONDS = 0.4
+LOCK_WAIT_SECONDS = 0.4  # automatic hooks: must stay short, they block the agent
+CLI_LOCK_WAIT_SECONDS = 3.0  # explicit CLI writes: a caller can wait and retries are costlier
 MAX_MARKER_SCAN = 12_000
 CLI_SESSION = "cli-write"
 MAX_PENDING_PER_FLUSH = 10
@@ -377,7 +378,8 @@ def auto_hook(provider: str, phase: str) -> None:
 
 
 def write_memory(project: str, kind: str, title: str, body: str, source: str,
-                 vault: Path = DEFAULT_VAULT, status: str = "confirmed") -> dict[str, str | bool]:
+                 vault: Path = DEFAULT_VAULT, status: str = "confirmed",
+                 lock_timeout: float = LOCK_WAIT_SECONDS) -> dict[str, str | bool]:
     item = validate_memory_item(project, kind, title, body, source, status)
     project, kind = item["project"], item["kind"]
     title, body, source, status = item["title"], item["body"], item["source"], item["status"]
@@ -393,7 +395,7 @@ def write_memory(project: str, kind: str, title: str, body: str, source: str,
              f"- Type: {kind}; status: {status}; source: {source.strip()}\n"
              f"{body.strip()}\n{marker}\n")
     lock_path = target.with_name(target.name + ".lock")
-    with exclusive_lock(lock_path):
+    with exclusive_lock(lock_path, lock_timeout):
         old = target.read_bytes() if target.exists() else b"# Curated Jarvis knowledge log\n"
         if marker.encode() in old:
             duplicate = True
@@ -457,7 +459,8 @@ def main() -> int:
         item = json.load(sys.stdin)
         try:
             result = write_memory(args.project, item["kind"], item["title"], item["body"], item["source"],
-                                  status=item.get("status", "confirmed"))
+                                  status=item.get("status", "confirmed"),
+                                  lock_timeout=CLI_LOCK_WAIT_SECONDS)
         except TimeoutError:
             if not args.queue_on_timeout:
                 raise

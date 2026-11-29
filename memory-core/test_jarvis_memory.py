@@ -295,6 +295,69 @@ class JarvisMemoryTests(unittest.TestCase):
         self.assertEqual(counts["written"], 1)
         self.assertIn("Held", (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text())
 
+    def _cli_writers(self, n, fsync_delay=0.0, state=None):
+        sc = Path(self.temp.name) / "sc"
+        sc.mkdir(exist_ok=True)
+        (sc / "sitecustomize.py").write_text(
+            "import os,time\n_r=os.fsync\n"
+            "def f(fd):\n time.sleep(%r); return _r(fd)\nos.fsync=f\n" % fsync_delay)
+        env = dict(os.environ, JARVIS_VAULT=str(self.vault), PYTHONPATH=str(sc),
+                   JARVIS_STATE_DIR=str(state or Path(self.temp.name) / "state"))
+        start = time.monotonic()
+        procs = []
+        for i in range(n):
+            payload = {"kind": "learning", "title": f"Stress {n}-{i}", "body": f"Stress body {n}-{i}.", "source": "t"}
+            p = subprocess.Popen([sys.executable, str(SCRIPT), "write", "--project", "Sinali",
+                                  "--queue-on-timeout"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                 text=True, env=env)
+            p.stdin.write(json.dumps(payload)); p.stdin.close()
+            procs.append(p)
+        codes = [(p.wait(), p.stdout.read()) for p in procs]
+        log = self.vault / "Projects" / "Sinali" / "Knowledge Log.md"
+        text = log.read_text() if log.exists() else ""
+        out = {"n": n, "seconds": round(time.monotonic() - start, 2),
+               "written": sum(c == 0 for c, _ in codes), "queued": sum(c == 3 for c, _ in codes),
+               "failed": sum(c not in (0, 3) for c, _ in codes), "in_log": text.count("jarvis-id:"),
+               "duplicates": text.count("jarvis-id:") - len({l for l in text.splitlines() if "jarvis-id:" in l})}
+        print("STRESS", json.dumps(out))
+        return out
+
+    def test_cli_writers_6_12_24_with_fsync_latency(self):
+        for n in (6, 12, 24):
+            r = self._cli_writers(n, fsync_delay=0.02)
+            self.assertEqual((r["failed"], r["queued"], r["written"], r["duplicates"]), (0, 0, n, 0), r)
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text()
+        self.assertEqual(text.count("jarvis-id:"), 42)
+
+    def test_cli_timeout_is_reached_then_queue_recovers_everything(self):
+        state = Path(self.temp.name) / "state2"
+        log_lock = self.vault / "Projects" / "Sinali" / "Knowledge Log.md.lock"
+        with log_lock.open("a") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            r = self._cli_writers(3, state=state)
+        self.assertEqual((r["queued"], r["written"], r["in_log"]), (3, 0, 0))
+        self.assertGreaterEqual(r["seconds"], jm.CLI_LOCK_WAIT_SECONDS)
+        counts = jm.flush_pending(vault=self.vault, state_dir=state)
+        self.assertEqual((counts["written"], counts["duplicates"], counts["pending"]), (3, 0, 0))
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text()
+        self.assertEqual(text.count("jarvis-id:"), 3)
+
+    def test_timeout_policies_are_separate_and_hooks_keep_the_short_one(self):
+        self.assertEqual((jm.LOCK_WAIT_SECONDS, jm.CLI_LOCK_WAIT_SECONDS), (0.4, 3.0))
+        seen = []
+        real = jm.exclusive_lock
+        def spy(path, timeout=jm.LOCK_WAIT_SECONDS):
+            seen.append(timeout)
+            return real(path, timeout)
+        with patch.object(jm, "exclusive_lock", spy):
+            jm.write_memory("Sinali", "learning", "Default", "Body default.", "t", vault=self.vault)
+            jm.write_memory("Sinali", "learning", "Explicit", "Body explicit.", "t", vault=self.vault,
+                            lock_timeout=2.0)
+            jm.handle_auto_event(self._event(message=self._marker()), "stop", "codex", vault=self.vault,
+                                 state_dir=Path(self.temp.name) / "s3")
+        self.assertEqual(seen[:2], [0.4, 2.0])
+        self.assertTrue(all(t == 0.4 for t in seen[2:]))
+
     def test_session_end_retries_a_checkpoint_left_by_writer_failure(self):
         state = Path(self.temp.name) / "state"
         event = self._event(message=self._marker())
