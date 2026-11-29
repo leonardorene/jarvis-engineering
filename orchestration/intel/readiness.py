@@ -15,7 +15,9 @@ def _reason(code, detail): return {'code': code, 'detail': detail}
 
 
 def refinement_reasons(issue):
+    """Definition gaps. A truncated description cannot prove anything missing, so it yields none (see blocker_reasons)."""
     out = []
+    if issue['description_truncated']: return out
     if not issue['description_present']: out.append(_reason('no_description', 'issue has no description'))
     if not issue['acceptance_criteria']: out.append(_reason('no_acceptance_criteria', 'no acceptance criteria or Given/When/Then found'))
     if not issue['scope']: out.append(_reason('no_scope', 'no declared scope'))

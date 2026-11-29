@@ -70,6 +70,10 @@ class ReadinessTests(unittest.TestCase):
     def test_truncated_description_blocks_rather_than_refines(self):
         r = classify('SNL-10', mutate=lambda i: i.update(description_truncated=True)); self.assertEqual((r['status'], codes(r)), ('blocked', {'description_truncated'}))
 
+    def test_truncated_description_does_not_fake_missing_acceptance(self):
+        r = classify('SNL-5', mutate=lambda i: i.update(description_truncated=True))
+        self.assertEqual(r['status'], 'blocked'); self.assertIn('description_truncated', codes(r)); self.assertNotIn('no_acceptance_criteria', codes(r))
+
     def test_ownership_claim_conflicts(self):
         claim = {'role': 'executor', 'scope': 'docs/runbook', 'agent': 'other-agent'}
         r = classify('SNL-10', ctx_mutate=lambda c: c['claims'].append(claim)); self.assertEqual(codes(r), {'ownership_conflict'})
