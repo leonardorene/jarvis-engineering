@@ -28,7 +28,10 @@ Status: **offline-validated helpers only**. Branched from the v0.3.0 release can
 - **Partial work preservation:** `partial_preserved` checks every non-blank line of a saved copy of the partial file survives unchanged and in order in the final file. A saved copy is the evidence; without it preservation is unproven.
 
 ## CI incident (inconclusive)
-Run 46300274188, attempt 1, commit `ae66974`: `test_concurrent_stop_events_preserve_distinct_entries` (memory-core) failed with `TimeoutError: timed out waiting for Jarvis memory lock`. Attempt 2 on the same commit passed. `memory-core` was not changed on this branch. Cause **not determined** (possible lock contention or runner load, unproven). The test was not disabled or weakened. Open: reproduce locally in a loop and inspect the lock timeout before judging flakiness.
+Run 46300274188, attempt 1, commit `ae66974`: `test_concurrent_stop_events_preserve_distinct_entries` (memory-core) failed with `TimeoutError: timed out waiting for Jarvis memory lock`. Attempt 2 on the same commit passed. `memory-core` was not changed on this branch. Cause **not determined** (possible lock contention or runner load, unproven). A bounded local loop (`scripts/repeat_test.py`, 10 runs, macOS) passed 10/10; that does not establish stability. The test was not disabled or weakened. Open: reproduce locally in a loop and inspect the lock timeout before judging flakiness.
+
+## Orphan-recovery drill (executed 2026-11-29)
+Passed as an **isolated recovery with simulated unavailability** (same provider, not a transfer): see `evidence/orphan-recovery-2026-11-29/README.md`. Still not demonstrated: a truly unavailable owner, `agent stop`, cross-provider fallback.
 
 ## Not demonstrated
 Live use of any of this with real agents, a real orphaned-holder case, `agent stop`, cross-provider fallback, and token/cost telemetry (Traycer reports percentages only; Copilot reports nothing). Antigravity stays `auto_enabled: false` until Google and Traycer answer.

@@ -144,6 +144,17 @@ class RecoveryTests(unittest.TestCase):
         self.assertTrue(partial_preserved(partial.replace("    raise NotImplementedError\n", ""), good))
         self.assertFalse(partial_preserved(partial, rewritten))
 
+    def test_orphan_recovery_evidence_is_consistent_and_clean(self):
+        ev = Path(__file__).resolve().parents[1] / 'evidence/orphan-recovery-2026-11-29'
+        chain = [json.loads(l) for l in (ev / 'checkpoint-chain.jsonl').read_text().splitlines()]
+        self.assertEqual((len(chain), verify_chain(chain)), (3, []))
+        plan = json.loads((ev / 'recovery-plan.json').read_text())
+        self.assertEqual((plan['decision'], plan['previous_role_released'], plan['transfer_contract_valid']), ('proceed_isolated', False, False))
+        partial = (ev / 'ops.partial.py').read_text().replace('def mul(a, b):\n    raise NotImplementedError\n', '')
+        self.assertTrue(partial_preserved(partial, (ev / 'ops.final.py').read_text()))
+        text = ''.join(p.read_text() for p in ev.iterdir())
+        for leak in ('/Users/', '7da2ae49', '4211e1a2', '732677e5'): self.assertNotIn(leak, text)
+
     def test_reachable_holder_must_release(self):
         self.assertEqual(recovery_plan(self.chain, {'agent': 'original-executor', 'available': True}, self.claims)['decision'], 'request_release')
 
