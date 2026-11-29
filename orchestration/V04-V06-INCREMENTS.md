@@ -1,6 +1,6 @@
 # Jarvis v0.4/v0.6 capability increments (branch `codex/jarvis-v0.4-resilience`)
 
-Status: **offline-validated helpers only**. Branched from the v0.3.0 release candidate (`codex/jarvis-v0.3-contracts`, PR #2); nothing here is merged, released or globally activated. No new orchestrator, daemon, database or paid infrastructure: stdlib Python, existing contracts, Memory CLI, Git worktrees and native Traycer commands. Incremental cost stays R$ 0 with an operational reserve.
+Status: **offline-validated helpers, plus one live drill with simulated owner unavailability**. Branched from the v0.3.0 release candidate (`codex/jarvis-v0.3-contracts`, PR #2); nothing here is merged, released or globally activated. No new orchestrator, daemon, database or paid infrastructure: stdlib Python, existing contracts, Memory CLI, Git worktrees and native Traycer commands. Incremental cost stays R$ 0 with an operational reserve.
 
 | Increment | Delivered | Entry point | Test |
 | --- | --- | --- | --- |
@@ -28,13 +28,13 @@ Status: **offline-validated helpers only**. Branched from the v0.3.0 release can
 - **Partial work preservation:** `partial_preserved` checks every non-blank line of a saved copy of the partial file survives unchanged and in order in the final file. A saved copy is the evidence; without it preservation is unproven.
 
 ## CI incident (inconclusive)
-Run 46300274188, attempt 1, commit `ae66974`: `test_concurrent_stop_events_preserve_distinct_entries` (memory-core) failed with `TimeoutError: timed out waiting for Jarvis memory lock`. Attempt 2 on the same commit passed. `memory-core` was not changed on this branch. Cause **not determined** (possible lock contention or runner load, unproven). A bounded local loop (`scripts/repeat_test.py`, 10 runs, macOS) passed 10/10; that does not establish stability. The test was not disabled or weakened. Open: reproduce locally in a loop and inspect the lock timeout before judging flakiness.
+Run 46300274188, attempt 1, commit `ae66974`: `test_concurrent_stop_events_preserve_distinct_entries` (memory-core) failed with `TimeoutError: timed out waiting for Jarvis memory lock`. Attempt 2 on the same commit passed. `memory-core` was not changed on this branch. Cause **not determined** (possible lock contention or runner load, unproven). Bounded diagnostics (10 runs on macOS/Python 3.14 and 10 in a Linux/Python 3.12 container with 2 CPUs) all passed; inconclusive, not reproduced. See `evidence/ci-incident-memory-core/README.md`. The test was not disabled or weakened. Open: reproduce locally in a loop and inspect the lock timeout before judging flakiness.
 
 ## Orphan-recovery drill (executed 2026-11-29)
 Passed as an **isolated recovery with simulated unavailability** (same provider, not a transfer): see `evidence/orphan-recovery-2026-11-29/README.md`. Still not demonstrated: a truly unavailable owner, `agent stop`, cross-provider fallback.
 
 ## Not demonstrated
-Live use of any of this with real agents, a real orphaned-holder case, `agent stop`, cross-provider fallback, and token/cost telemetry (Traycer reports percentages only; Copilot reports nothing). Antigravity stays `auto_enabled: false` until Google and Traycer answer.
+Demonstrated once with real Copilot agents (simulated unavailability only, see the drill section above). Not demonstrated: a real unavailable or crashed owner, `agent stop`, cross-provider fallback, and token/cost telemetry (Traycer reports percentages only; Copilot reports nothing). Antigravity stays `auto_enabled: false` until Google and Traycer answer.
 
 ## Usage
 ```

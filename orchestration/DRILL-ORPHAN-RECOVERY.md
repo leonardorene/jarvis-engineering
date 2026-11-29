@@ -1,6 +1,6 @@
-# Drill plan: isolated recovery with a simulated orphaned owner (NOT EXECUTED)
+# Drill: isolated recovery with a simulated orphaned owner (EXECUTED 2026-11-29)
 
-Status: EXECUTED 2026-11-29 (see `evidence/orphan-recovery-2026-11-29/`). Plan retained as run. Run once, Copilot only, after authorization. Classification if run: controlled same-provider recovery with a **simulated** reason, not a real outage and not a cross-provider fallback.
+Status: executed with real Copilot agents. The unavailability was **simulated** (the owner was reachable and idle; the coordinator chose not to ask it to release). A **real** unavailable owner (crashed, hung or still writing) was not exercised. Evidence: `evidence/orphan-recovery-2026-11-29/`. Plan retained as run. Run once, Copilot only, after authorization. Classification if run: controlled same-provider recovery with a **simulated** reason, not a real outage and not a cross-provider fallback.
 
 ## Setup (deterministic, /tmp, no spend beyond one Copilot haiku-low executor turn pair)
 1. Disposable git repo `base` with `ops.py` stubs and 3 unittest cases (as in the transfer drill); commit; record `BASE`.
