@@ -6,6 +6,7 @@ Install targets are always explicit; nothing is activated globally.
 """
 import argparse
 import fcntl
+import functools
 import subprocess
 import hashlib
 import json
@@ -45,6 +46,8 @@ def home_dir(arg=None):
 def emit(home, etype, mission_id, data=None, now=None):
     if etype not in EVENT_TYPES: raise ValueError(f'unknown event type {etype}')
     if etype == 'stage.completed' and (data or {}).get('stage') not in STAGES: raise ValueError('unknown stage')
+    need = {'agent.state': ('agent_id', 'state')}.get(etype, ())
+    if missing := [k for k in need if k not in (data or {})]: raise ValueError(f'{etype} requires {missing}')
     path = Path(home) / 'events.jsonl'
     with (Path(home) / 'events.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # seq read + append must be atomic across processes; ponytail: POSIX only
@@ -56,7 +59,11 @@ def emit(home, etype, mission_id, data=None, now=None):
 
 def events(home, mission=None):
     path = Path(home) / 'events.jsonl'
-    evs = [json.loads(l) for l in path.read_text().splitlines() if l.strip()] if path.exists() else []
+    evs = []
+    if path.exists():
+        with (Path(home) / 'events.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_SH); lines = path.read_text().splitlines()
+        evs = [json.loads(l) for l in lines if l.strip()]
     return [e for e in evs if mission is None or e['mission'] == mission]
 
 
@@ -121,6 +128,16 @@ def _hash_tree(d):
     return h.hexdigest()
 
 
+def _locked(fn):
+    @functools.wraps(fn)
+    def w(target, *a, **k):
+        Path(target).mkdir(parents=True, exist_ok=True)
+        with (Path(target) / '.install.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX); return fn(target, *a, **k)  # keeps current/previous consistent across concurrent upgrades
+    return w
+
+
+@_locked
 def install(target, version, src=ROOT):
     """Copy the payload to target/versions/<version>, verify its hash, then repoint `current`. The old version stays as `previous`."""
     if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', version): raise ValueError('invalid version string')
@@ -164,6 +181,7 @@ def verify_install(target):
     return {'ok': _hash_tree(d) == man['sha256'], 'version': state['current']}
 
 
+@_locked
 def rollback(target):
     state = _read_state(target)
     prev = state.get('previous')

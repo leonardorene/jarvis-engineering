@@ -60,7 +60,7 @@ class EfficiencyTests(unittest.TestCase):
 
     def test_budget_respects_reserve_and_unknown(self):
         self.assertFalse(e.plan_budget('low', None)['admit'])
-        self.assertFalse(e.plan_budget('low', 20)['admit'])
+        self.assertFalse(e.plan_budget('low', 19)['admit']); self.assertTrue(e.plan_budget('low', 20)['admit'])
         self.assertFalse(e.plan_budget('low', 5)['admit'])
         r = e.plan_budget('medium', 50); self.assertTrue(r['admit']); self.assertEqual(r['spendable_percent'], 30)
 

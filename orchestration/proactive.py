@@ -31,7 +31,7 @@ def regressions(ci, recurring_min=2):
 def release_readiness(analysis, required, ci=(), evidence=None):
     """Ready only with affirmative evidence: each required issue closed per v0.5, merged, and every gate of its quality profile passed;
     plus a non-empty CI history whose latest result per check passes. Missing evidence is never success.
-    evidence = {issue: {'merged': True, 'profile': <quality-policy profile>, 'gates': {gate: 'pass'}}}"""
+    evidence = {issue: {'completed': True, 'merged': True, 'profile': <quality-policy profile>, 'gates': {gate: 'pass'}}}"""
     status = {r['id']: r['status'] for r in analysis['readiness']}
     profiles = json.loads((ROOT / 'contracts/quality-policy.json').read_text())['profiles']
     evidence = evidence or {}
@@ -39,6 +39,7 @@ def release_readiness(analysis, required, ci=(), evidence=None):
     for i in required:
         if status.get(i) != 'closed': reasons.append(f'{i}: unknown issue' if i not in status else f'{i}: {status[i]}'); continue
         ev = evidence.get(i) or {}
+        if ev.get('completed') is not True: reasons.append(f'{i}: completion (not cancellation) not evidenced')
         if ev.get('merged') is not True: reasons.append(f'{i}: merge not evidenced')
         if ev.get('profile') not in profiles: reasons.append(f'{i}: quality profile not declared'); continue
         reasons += [f'{i}: gate {g} not passed' for g in profiles[ev['profile']] if (ev.get('gates') or {}).get(g) != 'pass']

@@ -30,15 +30,16 @@ class ProactiveTests(unittest.TestCase):
     def test_release_readiness(self):
         a = analysis(); i = next(x['id'] for x in a['readiness'] if x['status'] == 'closed')
         ci = [{'name': 'u', 'status': 'pass', 'at': 1}]
-        ev = {i: {'merged': True, 'profile': 'service_logic', 'gates': {'unit': 'pass'}}}
+        ev = {i: {'completed': True, 'merged': True, 'profile': 'service_logic', 'gates': {'unit': 'pass'}}}
         self.assertEqual(p.release_readiness(a, [i], ci, ev), {'ready': True, 'reasons': []})
         bad = lambda **k: p.release_readiness(a, [i], k.get('ci', ci), k.get('ev', ev))
         self.assertIn('no CI results', bad(ci=[])['reasons'])
         self.assertFalse(bad(ci=[{'name': 'u', 'status': 'fail', 'at': 1}])['ready'])
         self.assertIn(f'{i}: merge not evidenced', p.release_readiness(a, [i], ci)['reasons'])
-        self.assertIn(f'{i}: quality profile not declared', p.release_readiness(a, [i], ci, {i: {'merged': True}})['reasons'])
-        self.assertIn(f'{i}: gate unit not passed', bad(ev={i: {'merged': True, 'profile': 'service_logic', 'gates': {}}})['reasons'])
-        self.assertIn(f'{i}: gate independent_review not passed', bad(ev={i: {'merged': True, 'profile': 'high_risk', 'gates': {'unit': 'pass', 'integration': 'pass', 'e2e': 'pass'}}})['reasons'])
+        self.assertIn(f'{i}: quality profile not declared', p.release_readiness(a, [i], ci, {i: {'completed': True, 'merged': True}})['reasons'])
+        self.assertIn(f'{i}: gate unit not passed', bad(ev={i: {'completed': True, 'merged': True, 'profile': 'service_logic', 'gates': {}}})['reasons'])
+        self.assertIn(f'{i}: gate independent_review not passed', bad(ev={i: {'completed': True, 'merged': True, 'profile': 'high_risk', 'gates': {'unit': 'pass', 'integration': 'pass', 'e2e': 'pass'}}})['reasons'])
+        self.assertIn(f'{i}: completion (not cancellation) not evidenced', bad(ev={i: {'merged': True, 'profile': 'service_logic', 'gates': {'unit': 'pass'}}})['reasons'])
         self.assertFalse(p.release_readiness(a, ['NOPE'], ci)['ready']); self.assertFalse(p.release_readiness(a, [], ci)['ready'])
         notclosed = next(x['id'] for x in a['readiness'] if x['status'] != 'closed')
         self.assertIn(notclosed, p.release_readiness(a, [notclosed], ci)['reasons'][0])

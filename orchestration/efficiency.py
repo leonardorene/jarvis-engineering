@@ -122,7 +122,7 @@ def plan_budget(complexity, remaining_percent, reserve=None):
     reserve = RESERVE if reserve is None else reserve
     tokens = POLICY['task_budget_tokens'][complexity]
     if remaining_percent is None: return {'admit': False, 'why': 'quota unknown', 'task_budget_tokens': tokens, 'reserve_percent': reserve}
-    if remaining_percent <= reserve:
+    if remaining_percent < reserve:  # same boundary as providers._usable: exactly the reserve left still preserves it
         return {'admit': False, 'why': 'inside operational reserve', 'task_budget_tokens': tokens, 'reserve_percent': reserve}
     return {'admit': True, 'why': 'above reserve', 'task_budget_tokens': tokens, 'reserve_percent': reserve,
             'spendable_percent': remaining_percent - reserve}

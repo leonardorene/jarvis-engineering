@@ -12,7 +12,7 @@ import jarvis
 
 
 def _emit10(h):
-    for _ in range(10): jarvis.emit(h, 'agent.state', 'm')
+    for _ in range(10): jarvis.emit(h, 'agent.state', 'm', {'agent_id': 'a', 'state': 'running'})
 
 
 class PlatformTests(unittest.TestCase):
@@ -104,6 +104,17 @@ class PlatformTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as t:
             jarvis.install(t, '1'); self.assertTrue(jarvis._installed_e2e(t))
             shutil.rmtree(Path(t) / 'versions/1/examples'); self.assertFalse(jarvis._installed_e2e(t))
+
+    def test_agent_state_requires_payload_and_boundary_reserve(self):
+        with tempfile.TemporaryDirectory() as h:
+            with self.assertRaises(ValueError): jarvis.emit(h, 'agent.state', 'm', {})
+            self.assertFalse((Path(h) / 'events.jsonl').exists())
+
+    def test_concurrent_upgrades_keep_chain(self):
+        with tempfile.TemporaryDirectory() as t:
+            jarvis.install(t, '1'); ps = [multiprocessing.Process(target=jarvis.install, args=(t, v)) for v in ('2', '3')]
+            [x.start() for x in ps]; [x.join() for x in ps]
+            st = jarvis._read_state(t); self.assertIn(st['current'], ('2', '3')); self.assertIn(st['previous'], ('1', '2', '3')); self.assertNotEqual(st['current'], st['previous'])
 
     def test_smoke(self):
         self.assertTrue(jarvis.smoke()['ok'])
