@@ -99,6 +99,43 @@ def verify_isolated_worktree(path, base_commit, old_path):
     return errors
 
 
+DRILL_MARKER = '.jarvis-drill'
+
+
+def _drill_dir(path):
+    path = Path(path)
+    if not (path.is_dir() and (path / DRILL_MARKER).is_file()):
+        raise ValueError(f'refusing to change permissions: {path} lacks the {DRILL_MARKER} marker of a disposable drill directory')
+    return path
+
+
+def protect_tree(path):
+    """Remove write bits under a marked disposable drill directory (excluding .git) and return the original modes.
+
+    chmod is a reversible convenience, NOT a security barrier: an agent running as the same user can chmod it back.
+    """
+    root = _drill_dir(path)
+    originals = {}
+    for p in [root, *root.rglob('*')]:
+        if '.git' in p.parts and p != root: continue
+        mode = p.stat().st_mode & 0o7777
+        originals[str(p)] = mode
+        os.chmod(p, mode & ~0o222)
+    return originals
+
+
+def restore_tree(path, originals):
+    root = _drill_dir(path)
+    for name, mode in sorted(originals.items(), key=lambda kv: len(kv[0])):
+        if Path(name) == root or root in Path(name).parents: os.chmod(name, mode)
+
+
+def partial_preserved(partial_text, final_text):
+    """Every non-blank line of the partial work must appear unchanged, in order, in the final file."""
+    lines = iter(final_text.splitlines())
+    return all(any(line == f for f in lines) for line in partial_text.splitlines() if line.strip())
+
+
 def write_protected(old_path):
     """OS-level check that the current user cannot write the previous owner's tree (directories and files).
 
@@ -119,6 +156,7 @@ def recovery_plan(chain, holder, claims, successor_path=None, old_path=None, han
 
     handoff: (previous_execution, current_execution, transfer_record) for the standard path; the contract is only
     reported valid when validate_handoff accepts it. Orphan recovery never validates a transfer.
+    The checkpoint chain, both execution records, the transfer and the holder must all name the same task and owner.
     Chain file hashes are checked against the recovered workspace before any continuation.
     """
     errors = verify_chain(chain)
@@ -127,6 +165,13 @@ def recovery_plan(chain, holder, claims, successor_path=None, old_path=None, han
         drift = verify_chain(chain, successor_path)
         if drift: return _result('blocked', False, False, ['recovered files do not match checkpoint'] + drift)
     held = any(c['agent'] == holder['agent'] for c in claims)
+    if handoff:
+        prev, cur, transfer = handoff
+        task = chain[0]['task_id']
+        bound = [prev['task']['id'], cur['task']['id']] + ([transfer['task_id']] if transfer else [])
+        if any(t != task for t in bound): return _result('blocked', False, False, ['records belong to a different task than the checkpoint chain'])
+        if prev['ownership']['executor_id'] != holder['agent']: return _result('blocked', False, False, ['previous owner in handoff is not the holder'])
+        if transfer and transfer['previous_agent_id'] != holder['agent']: return _result('blocked', False, False, ['transfer previous agent is not the holder'])
     if holder.get('available') and held:
         return _result('request_release', False, False, ['holder is reachable: ask it to relinquish its own claim, then re-list roles'])
     if not held:

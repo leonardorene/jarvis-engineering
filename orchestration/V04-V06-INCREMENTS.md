@@ -22,6 +22,11 @@ Status: **offline-validated helpers only**. Branched from the v0.3.0 release can
 - Manual observations require `valid_until`; expired or open-ended ones count as `unknown`.
 - Delivery report separates `accepted` (execution complete) from `measured` (valid metrics with tokens). Missing telemetry never un-accepts a delivery; averages use measured deliveries only. Delegations are reported as delegations, never as attempts.
 
+## Pre-drill hardening
+- **Task/owner binding:** `recovery_plan` blocks when the checkpoint chain, previous and current execution records, transfer record and holder do not all name the same task and previous owner. A valid record from another task cannot authorize a transfer.
+- **chmod is reversible protection, not a security barrier.** An agent running as the same user can chmod the tree back. It only prevents accidental writes and makes a deliberate one visible. `protect_tree`/`restore_tree` refuse any directory without a `.jarvis-drill` marker file, record the original modes and restore them; `.git` is left untouched.
+- **Partial work preservation:** `partial_preserved` checks every non-blank line of a saved copy of the partial file survives unchanged and in order in the final file. A saved copy is the evidence; without it preservation is unproven.
+
 ## CI incident (inconclusive)
 Run 46300274188, attempt 1, commit `ae66974`: `test_concurrent_stop_events_preserve_distinct_entries` (memory-core) failed with `TimeoutError: timed out waiting for Jarvis memory lock`. Attempt 2 on the same commit passed. `memory-core` was not changed on this branch. Cause **not determined** (possible lock contention or runner load, unproven). The test was not disabled or weakened. Open: reproduce locally in a loop and inspect the lock timeout before judging flakiness.
 

@@ -9,7 +9,7 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from resilience import (append_checkpoint, can_claim, load_chain, ownership_conflicts, recovery_plan,
+from resilience import (protect_tree, restore_tree, partial_preserved, DRILL_MARKER, append_checkpoint, can_claim, load_chain, ownership_conflicts, recovery_plan,
                         verify_chain, verify_isolated_worktree)
 
 
@@ -23,9 +23,9 @@ class ChainTests(unittest.TestCase):
         self.chain = self.tmp / 'chain.jsonl'
 
     def test_incremental_chain_detects_tampering_and_file_drift(self):
-        append_checkpoint(self.chain, 'T', self.tmp, ['a.txt'], 'first', 'abc')
+        append_checkpoint(self.chain, 'DRILL-XFER-1', self.tmp, ['a.txt'], 'first', 'abc')
         self.f.write_text('2')
-        append_checkpoint(self.chain, 'T', self.tmp, ['a.txt'], 'second', 'abc')
+        append_checkpoint(self.chain, 'DRILL-XFER-1', self.tmp, ['a.txt'], 'second', 'abc')
         entries = load_chain(self.chain)
         self.assertEqual(verify_chain(entries, self.tmp), [])
         self.f.write_text('3')
@@ -52,11 +52,11 @@ class RecoveryTests(unittest.TestCase):
         git(self.main, 'init', '-q', '-b', 'owner'); git(self.main, 'add', 'w.txt')
         git(self.main, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'base')
         self.base = git(self.main, 'rev-parse', 'HEAD')
-        append_checkpoint(self.tmp / 'c.jsonl', 'T', self.main, ['w.txt'], 'cp', self.base)
+        append_checkpoint(self.tmp / 'c.jsonl', 'DRILL-XFER-1', self.main, ['w.txt'], 'cp', self.base)
         self.chain = load_chain(self.tmp / 'c.jsonl')
         self.succ = self.tmp / 'succ'
         git(self.main, 'worktree', 'add', '-q', '-b', 'successor', str(self.succ), self.base)
-        self.claims = [{'role': 'exec', 'scope': 's', 'agent': 'old'}]
+        self.claims = [{'role': 'exec', 'scope': 's', 'agent': 'original-executor'}]
 
     def test_isolated_worktree_passes_and_shared_checkout_fails(self):
         self.assertEqual(verify_isolated_worktree(self.succ, self.base, self.main), [])
@@ -72,7 +72,7 @@ class RecoveryTests(unittest.TestCase):
         self.addCleanup(lambda: [os.chmod(p, 0o755 if p.is_dir() else 0o644) for p in [self.main, *self.main.rglob('*')]])
 
     def test_worktree_isolation_is_not_write_isolation(self):
-        gone = {'agent': 'old', 'available': False}
+        gone = {'agent': 'original-executor', 'available': False}
         plan = recovery_plan(self.chain, gone, self.claims, self.succ, self.main)
         self.assertEqual(plan['decision'], 'blocked')
         self.assertEqual((plan['worktree_isolated'], plan['write_permission_isolated']), (True, False))
@@ -80,7 +80,7 @@ class RecoveryTests(unittest.TestCase):
     @unittest.skipIf(os.geteuid() == 0, 'root bypasses permission bits')
     def test_orphaned_owner_proceeds_only_with_write_protection_and_never_validates_transfer(self):
         self.protect()
-        gone = {'agent': 'old', 'available': False}
+        gone = {'agent': 'original-executor', 'available': False}
         self.assertEqual(recovery_plan(self.chain, gone, self.claims)['decision'], 'blocked')
         ok = recovery_plan(self.chain, gone, self.claims, self.succ, self.main)
         self.assertEqual(ok['decision'], 'proceed_isolated')
@@ -88,7 +88,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual((ok['worktree_isolated'], ok['write_permission_isolated']), (True, True))
 
     def test_recovered_file_hash_mismatch_blocks(self):
-        gone = {'agent': 'old', 'available': False}
+        gone = {'agent': 'original-executor', 'available': False}
         (self.succ / 'w.txt').write_text('tampered')
         plan = recovery_plan(self.chain, gone, self.claims, self.succ, self.main)
         self.assertEqual(plan['decision'], 'blocked'); self.assertIn('w.txt: changed since checkpoint', plan['reasons'])
@@ -96,7 +96,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertIn('w.txt: missing', recovery_plan(self.chain, gone, [], self.succ)['reasons'])
 
     def test_absent_role_alone_does_not_validate_transfer(self):
-        gone = {'agent': 'old', 'available': False}
+        gone = {'agent': 'original-executor', 'available': False}
         plan = recovery_plan(self.chain, gone, [], self.succ)
         self.assertEqual((plan['decision'], plan['transfer_contract_valid']), ('blocked', False))
         ev = Path(__file__).resolve().parents[1] / 'evidence/ownership-transfer-2026-11-29'
@@ -109,12 +109,47 @@ class RecoveryTests(unittest.TestCase):
         ok = recovery_plan(self.chain, gone, [], self.succ, handoff=(prev, cur, transfer))
         self.assertEqual((ok['decision'], ok['transfer_contract_valid']), ('transfer', True))
 
+    def test_records_of_another_task_or_owner_cannot_authorize_transfer(self):
+        ev = Path(__file__).resolve().parents[1] / 'evidence/ownership-transfer-2026-11-29'
+        load = lambda n: json.loads((ev / n).read_text())
+        prev, cur, transfer = load('checkpoint1-partial.json'), load('handoff-result.json'), load('transfer.json')
+        gone = {'agent': 'original-executor', 'available': False}
+        for mutate in (lambda: prev['task'].update(id='OTHER'), lambda: cur['task'].update(id='OTHER')):
+            mutate()
+        plan = recovery_plan(self.chain, gone, [], self.succ, handoff=(prev, cur, transfer))
+        self.assertEqual((plan['decision'], plan['transfer_contract_valid']), ('blocked', False))
+        self.assertIn('different task', plan['reasons'][0])
+        prev, cur, transfer = load('checkpoint1-partial.json'), load('handoff-result.json'), load('transfer.json')
+        other = copy.deepcopy(transfer); other['task_id'] = 'OTHER'
+        self.assertEqual(recovery_plan(self.chain, gone, [], self.succ, handoff=(prev, cur, other))['decision'], 'blocked')
+        stranger = {'agent': 'someone-else', 'available': False}
+        plan = recovery_plan(self.chain, stranger, [], self.succ, handoff=(prev, cur, transfer))
+        self.assertEqual((plan['decision'], plan['transfer_contract_valid']), ('blocked', False))
+
+    def test_permission_changes_are_scoped_marked_and_restored(self):
+        d = self.tmp / 'scratch'; d.mkdir(); (d / 'f').write_text('x')
+        with self.assertRaises(ValueError): protect_tree(d)
+        (d / DRILL_MARKER).write_text('')
+        before = {str(p): p.stat().st_mode for p in [d, *d.rglob('*')]}
+        saved = protect_tree(d)
+        self.assertFalse(os.access(d / 'f', os.W_OK) and os.geteuid() != 0)
+        restore_tree(d, saved)
+        self.assertEqual(before, {str(p): p.stat().st_mode for p in [d, *d.rglob('*')]})
+        with self.assertRaises(ValueError): protect_tree(self.tmp)
+
+    def test_partial_work_must_survive_unchanged(self):
+        partial = "def add(a, b):\n    return a + b\n\ndef mul(a, b):\n    raise NotImplementedError\n"
+        good = "def add(a, b):\n    return a + b\n\ndef mul(a, b):\n    return a * b\n"
+        rewritten = "def add(a, b):\n    return b + a\n\ndef mul(a, b):\n    return a * b\n"
+        self.assertTrue(partial_preserved(partial.replace("    raise NotImplementedError\n", ""), good))
+        self.assertFalse(partial_preserved(partial, rewritten))
+
     def test_reachable_holder_must_release(self):
-        self.assertEqual(recovery_plan(self.chain, {'agent': 'old', 'available': True}, self.claims)['decision'], 'request_release')
+        self.assertEqual(recovery_plan(self.chain, {'agent': 'original-executor', 'available': True}, self.claims)['decision'], 'request_release')
 
     def test_broken_chain_blocks(self):
         self.chain[0]['note'] = 'tampered'
-        self.assertEqual(recovery_plan(self.chain, {'agent': 'old', 'available': True}, [])['decision'], 'blocked')
+        self.assertEqual(recovery_plan(self.chain, {'agent': 'original-executor', 'available': True}, [])['decision'], 'blocked')
 
 
 if __name__ == '__main__': unittest.main()
