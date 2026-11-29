@@ -5,7 +5,7 @@ from intel import graph, planner, prioritize, readiness, reconcile, risk
 def collected_sources(snapshot):
     """Which evidence sources were actually queried, from the snapshot's own provenance (not from what they returned)."""
     s = snapshot.get('sources') or {}
-    return {'github': bool((s.get('github') or {}).get('repos')), 'executions': 'executions' in s}
+    return {'github': bool((s.get('github') or {}).get('repos')) and not (s.get('github') or {}).get('truncated'), 'executions': 'executions' in s}
 
 
 def analyze(snapshot, ctx=None, registry=None, now=None, known_benefit=None):

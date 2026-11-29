@@ -100,6 +100,7 @@ class ReconcileEvidenceTests(unittest.TestCase):
         s = snapshot()
         self.assertEqual(pipeline.collected_sources(s), {'github': bool(s['sources'].get('github', {}).get('repos')), 'executions': 'executions' in s['sources']})
         self.assertEqual(pipeline.collected_sources({'sources': {'linear': {}}}), {'github': False, 'executions': False})
+        self.assertFalse(pipeline.collected_sources({'sources': {'github': {'repos': ['o/r'], 'truncated': ['o/r']}, 'executions': {}}})['github'])
 
 
 class RiskHeuristicTests(unittest.TestCase):
