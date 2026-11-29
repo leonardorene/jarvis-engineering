@@ -37,6 +37,13 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(ok['candidate']['model'], 'claude-haiku-5.5')
         self.assertIn('antigravity', ok['excluded'])
 
+    def test_expired_or_open_ended_manual_observation_is_not_trusted(self):
+        late = datetime(2026, 11, 30, 0, 30, tzinfo=timezone.utc)
+        self.assertEqual(provider_modes(EXAMPLES, late)[0], 'suspended')
+        open_ended = copy.deepcopy(EXAMPLES); open_ended[0]['quota']['valid_until'] = None
+        self.assertTrue(check_record(open_ended[0]))
+        self.assertEqual(provider_modes(open_ended, NOW)[0], 'suspended')
+
     def test_antigravity_never_auto_even_with_fresh_telemetry(self):
         r = fresh('antigravity', 'high'); r['routing']['auto_enabled'] = False
         self.assertEqual(select([r], 'high', NOW, operator_authorized=True)['decision'], 'defer')

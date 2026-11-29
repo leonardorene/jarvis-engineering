@@ -31,14 +31,24 @@ class EconomyTests(unittest.TestCase):
 
     def test_measured_delivery(self):
         r = delivery_report([{'execution': record(), 'metrics': metrics()}])
-        self.assertEqual((r['accepted'], r['tokens_total'], r['tokens_per_accepted']), (1, 150, 150))
+        self.assertEqual((r['accepted'], r['measured'], r['tokens_total_measured'], r['tokens_per_measured_delivery']), (1, 1, 150, 150))
+        self.assertEqual(r['deliveries'][0]['delegations'], 1); self.assertNotIn('attempts', r['deliveries'][0])
 
-    def test_unmeasured_stays_null_and_unaccepted_is_excluded(self):
-        r = delivery_report([{'execution': record(), 'metrics': metrics(False)}])
-        self.assertEqual((r['accepted'], r['tokens_total'], r['tokens_per_accepted']), (1, None, None))
+    def test_accepted_without_telemetry_is_still_accepted(self):
+        for m in (metrics(False), None):
+            r = delivery_report([{'execution': record(), 'metrics': m}])
+            self.assertEqual((r['accepted'], r['measured'], r['tokens_total_measured']), (1, 0, None))
+
+    def test_mixed_averages_use_measured_only_and_unaccepted_is_excluded(self):
         blocked = copy.deepcopy(record()); blocked['state'] = 'blocked'
-        r = delivery_report([{'execution': blocked, 'metrics': metrics()}, {'execution': record(), 'metrics': None}])
-        self.assertEqual((r['accepted'], r['submitted'], r['tokens_total']), (0, 2, None))
+        r = delivery_report([{'execution': record(), 'metrics': metrics()}, {'execution': record(), 'metrics': None},
+                             {'execution': blocked, 'metrics': metrics()}])
+        self.assertEqual((r['submitted'], r['accepted'], r['measured'], r['tokens_per_measured_delivery']), (3, 2, 1, 150))
+
+    def test_inconsistent_metrics_do_not_reject_the_delivery(self):
+        bad = metrics(); bad['tests']['passed'] = 5
+        r = delivery_report([{'execution': record(), 'metrics': bad}])
+        self.assertEqual((r['accepted'], r['measured']), (1, 0))
 
 
 if __name__ == '__main__': unittest.main()

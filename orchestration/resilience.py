@@ -11,6 +11,8 @@ import os
 from pathlib import Path
 import subprocess
 
+from validate import validate_handoff
+
 
 def sha256_file(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -97,27 +99,49 @@ def verify_isolated_worktree(path, base_commit, old_path):
     return errors
 
 
-def recovery_plan(chain, holder, claims, successor_path=None, old_path=None):
-    """Decide how a task may resume. Never reports an unobserved role release; orphan recovery never validates a transfer."""
-    reasons = []
+def write_protected(old_path):
+    """OS-level check that the current user cannot write the previous owner's tree (directories and files).
+
+    Verifies the permission bits for this user only; root, other users and agents running under another account are not covered.
+    """
+    root = Path(old_path)
+    if not root.is_dir(): return False
+    return not any(os.access(p, os.W_OK) for p in [root, *root.rglob('*')] if '.git' not in p.parts or p == root)
+
+
+def _result(decision, released, valid, reasons, worktree=False, write=False):
+    return {'decision': decision, 'previous_role_released': released, 'transfer_contract_valid': valid,
+            'worktree_isolated': worktree, 'write_permission_isolated': write, 'reasons': reasons}
+
+
+def recovery_plan(chain, holder, claims, successor_path=None, old_path=None, handoff=None):
+    """Decide how a task may resume. Fails closed.
+
+    handoff: (previous_execution, current_execution, transfer_record) for the standard path; the contract is only
+    reported valid when validate_handoff accepts it. Orphan recovery never validates a transfer.
+    Chain file hashes are checked against the recovered workspace before any continuation.
+    """
     errors = verify_chain(chain)
-    if errors or not chain:
-        return {'decision': 'blocked', 'previous_role_released': False, 'transfer_contract_valid': False,
-                'reasons': errors or ['no checkpoint']}
+    if errors or not chain: return _result('blocked', False, False, errors or ['no checkpoint'])
+    if successor_path:
+        drift = verify_chain(chain, successor_path)
+        if drift: return _result('blocked', False, False, ['recovered files do not match checkpoint'] + drift)
     held = any(c['agent'] == holder['agent'] for c in claims)
+    if holder.get('available') and held:
+        return _result('request_release', False, False, ['holder is reachable: ask it to relinquish its own claim, then re-list roles'])
     if not held:
-        return {'decision': 'transfer', 'previous_role_released': True, 'transfer_contract_valid': True,
-                'reasons': ['previous role absent in registry; use the standard transfer contract']}
-    if holder.get('available'):
-        return {'decision': 'request_release', 'previous_role_released': False, 'transfer_contract_valid': False,
-                'reasons': ['holder is reachable: ask it to relinquish its own claim, then re-list roles']}
-    reasons.append('holder unavailable and still holds its role: standard transfer cannot be validated')
-    iso = ['no isolated successor workspace supplied'] if not (successor_path and old_path) else \
-        verify_isolated_worktree(successor_path, chain[-1]['git_head'], old_path)
-    if iso:
-        return {'decision': 'blocked', 'previous_role_released': False, 'transfer_contract_valid': False, 'reasons': reasons + iso}
-    return {'decision': 'proceed_isolated', 'previous_role_released': False, 'transfer_contract_valid': False,
-            'reasons': reasons + ['verified isolated worktree; reconcile old owner output only after review']}
+        if not successor_path: return _result('blocked', True, False, ['role absent, but no recovered workspace to verify against checkpoint'])
+        if not handoff: return _result('blocked', True, False, ['role absent is not enough: full transfer contract validation required'])
+        problems = validate_handoff(*handoff)
+        if problems: return _result('blocked', True, False, ['transfer contract invalid'] + problems)
+        return _result('transfer', True, True, ['role released and transfer contract validated'])
+    reasons = ['holder unavailable and still holds its role: standard transfer cannot be validated']
+    if not (successor_path and old_path): return _result('blocked', False, False, reasons + ['no isolated successor workspace supplied'])
+    iso = verify_isolated_worktree(successor_path, chain[-1]['git_head'], old_path)
+    if iso: return _result('blocked', False, False, reasons + iso)
+    if not write_protected(old_path):
+        return _result('blocked', False, False, reasons + ['worktree is isolated, but the previous owner can still write: write isolation not enforced'], worktree=True)
+    return _result('proceed_isolated', False, False, reasons + ['isolated worktree and previous owner tree write-protected for this user; reconcile old owner output only after review'], True, True)
 
 
 def main():

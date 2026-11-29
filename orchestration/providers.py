@@ -22,16 +22,20 @@ def check_record(rec):
         if s['state'] != 'unknown' and not (s['source_ref'] and s['checked_at']): errors.append(f'{name}: known state requires source and time')
     if rec['quota']['state'] != 'unknown' and rec['quota']['used_percent'] is None and rec['quota']['state'] != 'exhausted':
         errors.append('quota: usable state requires used_percent')
+    for name in ('availability', 'quota'):
+        s = rec[name]
+        if s['origin'] == 'operator_observed' and not s['valid_until']: errors.append(f'{name}: operator observation requires valid_until')
     if rec['quota']['state'] == 'unknown' and rec['quota']['used_percent'] is not None:
         errors.append('quota: unknown state cannot carry used_percent')
     return errors
 
 
 def effective_origin(status, now):
-    """Downgrade telemetry whose validity lapsed (or that has no expiry) to cached."""
-    if status['origin'] != 'telemetry_fresh': return status['origin']
+    """Downgrade telemetry whose validity lapsed (or that has no expiry) to cached; an expired or open-ended manual observation becomes unknown."""
     valid = status.get('valid_until')
-    return 'telemetry_fresh' if valid and _time(valid) > now else 'telemetry_cached'
+    live = bool(valid) and _time(valid) > now
+    if status['origin'] == 'telemetry_fresh': return 'telemetry_fresh' if live else 'telemetry_cached'
+    if status['origin'] == 'operator_observed': return 'operator_observed' if live else 'unknown'
 
 
 def _usable(rec, origins, now):

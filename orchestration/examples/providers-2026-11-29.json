@@ -1,8 +1,8 @@
 [
   {"contract_version":"1.0","provider":"copilot",
    "auth":{"state":"authenticated","origin":"telemetry_fresh","source_ref":"traycer:list_provider_profiles","checked_at":"2026-11-29T19:15:00Z"},
-   "availability":{"state":"usable","origin":"operator_observed","source_ref":"operator:drills-succeeded","checked_at":"2026-11-29T19:15:00Z","valid_until":null},
-   "quota":{"state":"usable","used_percent":21.3,"origin":"operator_observed","source_ref":"operator:319/1500 AIC","checked_at":"2026-11-29T16:00:00Z","valid_until":null},
+   "availability":{"state":"usable","origin":"operator_observed","source_ref":"operator:drills-succeeded","checked_at":"2026-11-29T19:15:00Z","valid_until":"2026-11-29T23:59:00Z"},
+   "quota":{"state":"usable","used_percent":21.3,"origin":"operator_observed","source_ref":"operator:319/1500 AIC","checked_at":"2026-11-29T16:00:00Z","valid_until":"2026-11-29T23:59:00Z"},
    "routing":{"auto_enabled":true,"reason":"only confirmed provider; rate limits unsupported by Traycer"},
    "models":[{"model":"claude-haiku-5.5","reasoning":["low","medium","high"],"tier":"low"},{"model":"claude-sonnet-5.5","reasoning":["low","medium","high"],"tier":"medium"}]},
   {"contract_version":"1.0","provider":"codex",

@@ -15,6 +15,16 @@ Status: **offline-validated helpers only**. Branched from the v0.3.0 release can
 - **Operator observations are not telemetry.** Conservation mode admits only with per-task operator authorization (`--operator-authorized`). Stale telemetry downgrades to cached and is not accepted automatically.
 - **Mode logic** (from `contracts/provider-policy.json`): normal = 2+ providers eligible on fresh telemetry; degraded = 1; conservation = none, but some usable on operator observation; suspended = operator flag or nothing usable.
 
+## Independent review corrections (2026-11-29)
+- `transfer_contract_valid` is true only when `validate_handoff` accepts the supplied previous/current execution and transfer record; an absent role alone yields `blocked`.
+- Recovery verifies the recovered workspace's file hashes against the latest checkpoint before any continuation.
+- `worktree_isolated` (own git dir, branch, clean, contains checkpoint commit) is reported separately from `write_permission_isolated` (previous owner tree not writable by this user, OS permission bits only). `proceed_isolated` needs both; otherwise `blocked`. Other accounts, root and agents under another user are not covered.
+- Manual observations require `valid_until`; expired or open-ended ones count as `unknown`.
+- Delivery report separates `accepted` (execution complete) from `measured` (valid metrics with tokens). Missing telemetry never un-accepts a delivery; averages use measured deliveries only. Delegations are reported as delegations, never as attempts.
+
+## CI incident (inconclusive)
+Run 46300274188, attempt 1, commit `ae66974`: `test_concurrent_stop_events_preserve_distinct_entries` (memory-core) failed with `TimeoutError: timed out waiting for Jarvis memory lock`. Attempt 2 on the same commit passed. `memory-core` was not changed on this branch. Cause **not determined** (possible lock contention or runner load, unproven). The test was not disabled or weakened. Open: reproduce locally in a loop and inspect the lock timeout before judging flakiness.
+
 ## Not demonstrated
 Live use of any of this with real agents, a real orphaned-holder case, `agent stop`, cross-provider fallback, and token/cost telemetry (Traycer reports percentages only; Copilot reports nothing). Antigravity stays `auto_enabled: false` until Google and Traycer answer.
 
