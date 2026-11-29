@@ -22,8 +22,10 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 DEFAULT_BUDGET = 10_000
 TOKEN_CHARS = 4
 KINDS = {"decision", "learning", "blocker", "handoff"}
-LOCK_WAIT_SECONDS = 0.4
+LOCK_WAIT_SECONDS = 0.4  # automatic hooks: must stay short, they block the agent
+CLI_LOCK_WAIT_SECONDS = 3.0  # explicit CLI writes: a caller can wait and retries are costlier
 MAX_MARKER_SCAN = 12_000
+CLI_SESSION = "cli-write"
 MAX_PENDING_PER_FLUSH = 10
 MAX_PENDING_PER_SESSION_END = 100
 MEMORY_MARKER_RE = re.compile(r"<!--\s*jarvis-memory:v1\s+(\{.*?\})\s*-->", re.DOTALL)
@@ -278,33 +280,36 @@ def flush_pending(session_id: str | None = None, vault: Path = DEFAULT_VAULT,
     writer = writer or write_memory
     session_key = (hashlib.sha256(session_id.encode("utf-8")).hexdigest()[:24]
                    if session_id else None)
-    with exclusive_lock(state_dir / "queue.lock"):
-        paths = (pending.glob(f"{session_key}-*.json") if session_key
-                 else pending.glob("*.json"))
-        processed = 0
-        for path in sorted(paths):
-            if processed >= max_items:
-                break
-            processed += 1
-            try:
+    # Every item is processed under its own session's lock, for global and per-session flushes alike,
+    # so SessionStart, Stop and SessionEnd never handle the same item concurrently.
+    processed = 0
+    for path in sorted(pending.glob(f"{session_key}-*.json") if session_key else pending.glob("*.json")):
+        if processed >= max_items:
+            break
+        processed += 1
+        try:
+            with exclusive_lock(state_dir / f"queue-{path.name.split('-', 1)[0]}.lock"):
+                if not path.exists():  # flushed by another process while we waited
+                    continue
                 payload = json.loads(path.read_text(encoding="utf-8"))
                 if session_key and payload.get("session_key") != session_key:
                     continue
                 validated = validate_memory_item(payload["project"], payload["kind"],
                                                  payload["title"], payload["body"],
                                                  payload["source"], payload["status"])
-                result = writer(validated["project"], validated["kind"], validated["title"],
-                                validated["body"], validated["source"], vault=vault,
-                                status=validated["status"])
-                if result.get("duplicate"):
-                    counts["duplicates"] += 1
-                else:
-                    counts["written"] += 1
-                path.unlink()
-            except Exception:
-                counts["failed"] += 1
-                continue
-        counts["pending"] = sum(1 for _ in pending.glob("*.json"))
+                try:
+                    result = writer(validated["project"], validated["kind"], validated["title"],
+                                    validated["body"], validated["source"], vault=vault,
+                                    status=validated["status"])
+                    counts["duplicates" if result.get("duplicate") else "written"] += 1
+                    path.unlink(missing_ok=True)  # only after the writer confirmed durability
+                except Exception:
+                    counts["failed"] += 1
+        except TimeoutError:
+            pass  # session lock busy: item stays queued and the next flush retries it
+        except Exception:
+            counts["failed"] += 1
+    counts["pending"] = sum(1 for _ in pending.glob("*.json"))
     return counts
 
 
@@ -373,7 +378,8 @@ def auto_hook(provider: str, phase: str) -> None:
 
 
 def write_memory(project: str, kind: str, title: str, body: str, source: str,
-                 vault: Path = DEFAULT_VAULT, status: str = "confirmed") -> dict[str, str | bool]:
+                 vault: Path = DEFAULT_VAULT, status: str = "confirmed",
+                 lock_timeout: float = LOCK_WAIT_SECONDS) -> dict[str, str | bool]:
     item = validate_memory_item(project, kind, title, body, source, status)
     project, kind = item["project"], item["kind"]
     title, body, source, status = item["title"], item["body"], item["source"], item["status"]
@@ -389,28 +395,33 @@ def write_memory(project: str, kind: str, title: str, body: str, source: str,
              f"- Type: {kind}; status: {status}; source: {source.strip()}\n"
              f"{body.strip()}\n{marker}\n")
     lock_path = target.with_name(target.name + ".lock")
-    with exclusive_lock(lock_path):
+    with exclusive_lock(lock_path, lock_timeout):
         old = target.read_bytes() if target.exists() else b"# Curated Jarvis knowledge log\n"
         if marker.encode() in old:
-            return {"written": False, "duplicate": True, "id": digest, "path": str(target)}
-        mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
-        fd, temp_name = tempfile.mkstemp(prefix=".jarvis-write-", dir=target.parent)
-        try:
-            with os.fdopen(fd, "wb") as stream:
-                stream.write(old.rstrip() + b"\n" + entry.encode("utf-8"))
-                stream.flush()
-                os.fsync(stream.fileno())
-            os.chmod(temp_name, mode)
-            os.replace(temp_name, target)
-            dir_fd = os.open(target.parent, os.O_RDONLY)
+            duplicate = True
+        else:
+            duplicate = False
+            mode = target.stat().st_mode & 0o777 if target.exists() else 0o600
+            fd, temp_name = tempfile.mkstemp(prefix=".jarvis-write-", dir=target.parent)
             try:
-                os.fsync(dir_fd)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(old.rstrip() + b"\n" + entry.encode("utf-8"))
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.chmod(temp_name, mode)
+                os.replace(temp_name, target)
             finally:
-                os.close(dir_fd)
-        finally:
-            if os.path.exists(temp_name):
-                os.unlink(temp_name)
-        return {"written": True, "duplicate": False, "id": digest, "path": str(target)}
+                if os.path.exists(temp_name):
+                    os.unlink(temp_name)
+    # The rename is visible to other writers once the lock is released but is durable only after this
+    # fsync. The duplicate path syncs too, so a caller never drops its pending copy of an entry
+    # whose first writer has not yet made it durable (or failed to).
+    dir_fd = os.open(target.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+    return {"written": not duplicate, "duplicate": duplicate, "id": digest, "path": str(target)}
 
 
 def search(cwd: Path, query: str, budget: int, vault: Path = DEFAULT_VAULT) -> str:
@@ -433,6 +444,8 @@ def main() -> int:
     hook.add_argument("--phase", choices=("stop", "session-end"), required=True)
     w = sub.add_parser("write")
     w.add_argument("--project", required=True)
+    w.add_argument("--queue-on-timeout", action="store_true",
+                   help="on lock timeout, queue the item for the next flush and exit 3 (not written)")
     args = parser.parse_args()
     if args.command == "bootstrap":
         print(bootstrap(args.cwd, args.budget))
@@ -444,8 +457,19 @@ def main() -> int:
         auto_hook(args.provider, args.phase)
     else:
         item = json.load(sys.stdin)
-        result = write_memory(args.project, item["kind"], item["title"], item["body"], item["source"],
-                              status=item.get("status", "confirmed"))
+        try:
+            result = write_memory(args.project, item["kind"], item["title"], item["body"], item["source"],
+                                  status=item.get("status", "confirmed"),
+                                  lock_timeout=CLI_LOCK_WAIT_SECONDS)
+        except TimeoutError:
+            if not args.queue_on_timeout:
+                raise
+            queue_memory(CLI_SESSION, args.project, {"kind": item["kind"], "title": item["title"],
+                         "body": item["body"], "source": item["source"],
+                         "status": item.get("status", "confirmed")}, default_state_dir())
+            json.dump({"written": False, "queued": True}, sys.stdout)
+            sys.stdout.write("\n")
+            return 3
         json.dump(result, sys.stdout, ensure_ascii=False)
         sys.stdout.write("\n")
     return 0
