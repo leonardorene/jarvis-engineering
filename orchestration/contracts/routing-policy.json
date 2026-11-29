@@ -25,5 +25,6 @@
   "unknown_historical_quality": "do_not_score",
   "model_ids": "resolve_from_current_traycer_catalog",
   "independent_review": "separate_executor_when_required_by_risk_or_acceptance",
-  "dispatch": "traycer_native_only"
+  "dispatch": "traycer_native_only",
+  "unknown_availability_or_quota": "defer_never_infer_continue_existing_agent_only_with_owner_authorization"
 }

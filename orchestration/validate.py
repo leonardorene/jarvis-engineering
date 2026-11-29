@@ -96,6 +96,8 @@ def validate(kind, data, now=None):
         if data['outcome'] == 'complete' and not data['evidence_refs']:
             errors.append('cost: completion without evidence')
     if kind == 'fallback':
+        if data['max_attempts'] != json.loads((ROOT/'contracts/cost-policy.json').read_text())['max_attempts']:
+            errors.append('fallback max_attempts differs from cost policy')
         if data['attempt'] > data['max_attempts']: errors.append('fallback attempt limit exceeded')
         if data['previous_agent_id'] == data['new_executor']['agent_id']: errors.append('fallback executor unchanged')
         if data['state'] == 'transferred' and not (data['previous_agent_stopped'] and data['previous_role_released'] and data['new_owner_claim_verified']):
@@ -142,14 +144,22 @@ def validate_transition(previous, current):
     return current in lifecycle['transitions'].get(previous, [])
 
 
-def validate_handoff(previous, current, transfer=None):
+def validate_handoff(previous, current, transfer=None, coordinator_transfer=None):
     errors = validate('execution', previous) + validate('execution', current)
     if errors: return errors
     if previous['task']['id'] != current['task']['id']: errors.append('handoff task changed')
     if previous['quality_profile'] != current['quality_profile']: errors.append('quality profile changed during handoff')
     if not validate_transition(previous['state'], current['state']): errors.append('invalid lifecycle transition')
-    if previous['ownership']['coordinator_id'] != current['ownership']['coordinator_id']:
-        errors.append('coordinator changed without separate authorization')
+    old_coord, new_coord = previous['ownership']['coordinator_id'], current['ownership']['coordinator_id']
+    if old_coord != new_coord:
+        observed_refs = {entry['ref'] for entry in current['evidence'] if entry['status'] == 'observed'}
+        grant = coordinator_transfer or {}
+        if grant.get('previous_coordinator_id') != old_coord or grant.get('new_coordinator_id') != new_coord:
+            errors.append('coordinator changed without separate authorization')
+        elif grant.get('authorization_ref') not in observed_refs:
+            errors.append('coordinator transfer authorization lacks observed evidence')
+    elif coordinator_transfer is not None:
+        errors.append('coordinator transfer provided without coordinator change')
     for group in ('artifacts', 'evidence'):
         old = {entry['ref'] for entry in previous[group]}
         new = {entry['ref'] for entry in current[group]}
@@ -215,12 +225,14 @@ def main():
     parser.add_argument('file', type=Path)
     parser.add_argument('next_file', type=Path, nargs='?')
     parser.add_argument('--transfer', type=Path)
+    parser.add_argument('--coordinator-transfer', type=Path)
     parser.add_argument('--execution', type=Path)
     args = parser.parse_args()
     if args.kind == 'handoff':
         if args.next_file is None: parser.error('handoff requires previous and current files')
         transfer = json.loads(args.transfer.read_text()) if args.transfer else None
-        errors = validate_handoff(json.loads(args.file.read_text()),json.loads(args.next_file.read_text()),transfer)
+        grant = json.loads(args.coordinator_transfer.read_text()) if args.coordinator_transfer else None
+        errors = validate_handoff(json.loads(args.file.read_text()),json.loads(args.next_file.read_text()),transfer,grant)
     else:
         if args.next_file or args.transfer: parser.error('extra file or transfer only valid for handoff')
         data = json.loads(args.file.read_text())
@@ -231,7 +243,7 @@ def main():
             errors = validate(args.kind, data)
     if errors:
         raise SystemExit('\n'.join(errors))
-    print(f'{args.kind} contract passed')
+    print(f'{args.kind} contract passed' + (' (record validation only, not operational enforcement)' if args.kind == 'cost' else ''))
 
 
 if __name__ == '__main__': main()

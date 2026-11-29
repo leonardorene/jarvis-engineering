@@ -46,3 +46,12 @@ Before completion, map each mandatory acceptance criterion to a test or manual c
 ## Starting a new Traycer session
 
 No orchestrator, daemon or service is added. In a new session the coordinator: (1) reads the policy files in `contracts/`; (2) records a `route` per candidate from Traycer's fresh catalog and quota view and admits only on `admit`; (3) keeps an `execution` record as the compact handoff and checkpoints it before quota exhaustion or an executor change; (4) fills a `cost` record and runs `validate.py` for `route`, `execution`, `cost` before declaring completion. Nothing here is activated in the operational installation.
+
+## Operational semantics and hardening
+
+- **Record validation vs enforcement:** `validate.py cost` only proves a submitted record is internally consistent with `cost-policy.json` (the CLI says so). It cannot prove the record is true or stop spend; enforcement stays with the coordinator and the provider's own limits.
+- **Coordinator transfer:** `validate.py handoff prev.json cur.json --coordinator-transfer grant.json` accepts a coordinator change only when the grant (`previous_coordinator_id`, `new_coordinator_id`, `authorization_ref`) matches and the authorization is observed evidence in the new record. Executor, reviewer, artifacts and evidence remain subject to the existing preservation checks.
+- **Quota reliability:** whether Traycer's `agent profile-rate-limits` is reliable is **unverified**; the Traycer CLI was not available on PATH in this environment (only the desktop app is installed). Policy: unknown or cached availability/quota means `defer`; never infer headroom. An existing agent may continue only with explicit owner authorization.
+- **Fallback attempts:** `max_attempts` in a fallback record must equal `cost-policy.json`'s value (3).
+- **Economic modes** (`economy`, `standard`, `high_risk`) and `checkpoint_triggers` are declared in `cost-policy.json` as coordinator guidance. They are not validated and nothing is activated.
+- **Rollback (installer, v0.2.1 PR):** backups created before v0.2.1 lack `installed_sha256`; rollback now accepts them when the target matches what this installer would write, and still refuses concurrent edits.

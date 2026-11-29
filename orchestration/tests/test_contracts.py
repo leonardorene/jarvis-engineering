@@ -63,6 +63,26 @@ class ContractsTests(unittest.TestCase):
         unsourced=cost(); unsourced['context'][0]['used_tokens']=10
         self.assertIn('cost: context executor usage has no source',validate('cost',unsourced))
 
+    def test_coordinator_transfer_requires_authorization_and_preserves_evidence(self):
+        a=record(); a['state']='validating'; a['evidence'].append({'kind':'note','ref':'note/1','status':'observed'}); b=copy.deepcopy(a); b['state']='complete'; b['ownership']['coordinator_id']='agent-new'
+        grant={'previous_coordinator_id':'agent-c','new_coordinator_id':'agent-new','authorization_ref':'owner/1'}
+        self.assertIn('coordinator changed without separate authorization',validate_handoff(a,b))
+        self.assertIn('coordinator transfer authorization lacks observed evidence',validate_handoff(a,b,coordinator_transfer=grant))
+        b['evidence'].append({'kind':'authorization','ref':'owner/1','status':'observed'})
+        self.assertEqual(validate_handoff(a,b,coordinator_transfer=grant),[])
+        b['evidence']=[e for e in b['evidence'] if e['ref']!='note/1']
+        self.assertIn('evidence: existing references lost',validate_handoff(a,b,coordinator_transfer=grant))
+
+    def test_fallback_attempt_limit_follows_cost_policy(self):
+        data={'contract_version':'1.0','task_id':'ISSUE-1','reason':'usage_limit','attempt':1,
+              'max_attempts':2,'previous_agent_id':'agent-a','previous_agent_stopped':True,
+              'previous_agent_status_ref':'s','previous_role_released':True,'previous_release_ref':'r',
+              'checkpoint_ref':'c','handoff_ref':'h','evidence_refs':[],
+              'new_executor':{'agent_id':'agent-b','provider':'p','model':'m','reasoning':None},
+              'new_owner_claim_verified':True,'new_claim_ref':'n','state':'transferred'}
+        self.assertEqual(validate('fallback',data),['fallback max_attempts differs from cost policy'])
+        self.assertEqual(validate('fallback',{**data,'max_attempts':3}),[])
+
     def test_valid_handoff(self):
         self.assertEqual(validate('execution',record()),[])
 
@@ -95,7 +115,7 @@ class ContractsTests(unittest.TestCase):
 
     def test_fallback_requires_safe_transfer(self):
         data={'contract_version':'1.0','task_id':'ISSUE-1','reason':'usage_limit','attempt':1,
-              'max_attempts':2,'previous_agent_id':'agent-a','previous_agent_stopped':False,
+              'max_attempts':3,'previous_agent_id':'agent-a','previous_agent_stopped':False,
               'previous_agent_status_ref':'status/1','previous_role_released':False,
               'previous_release_ref':'release/1','checkpoint_ref':'checkpoint/1',
               'handoff_ref':'handoff/1','evidence_refs':['test/1'],
@@ -104,8 +124,8 @@ class ContractsTests(unittest.TestCase):
         self.assertTrue(any('transfer requires' in error for error in validate('fallback',data)))
         data.update(previous_agent_stopped=True,previous_role_released=True,new_owner_claim_verified=True)
         self.assertEqual(validate('fallback',data),[])
-        data['attempt']=3
-        self.assertIn('fallback attempt limit exceeded',validate('fallback',data))
+        data['attempt']=4
+        self.assertTrue(any('above maximum' in error for error in validate('fallback',data)))
         data['attempt']=1; data['max_attempts']=1000000
         self.assertTrue(any('above maximum' in error for error in validate('fallback',data)))
 
@@ -162,7 +182,7 @@ class ContractsTests(unittest.TestCase):
             {'kind':'checkpoint','ref':'checkpoint/1'},{'kind':'handoff','ref':'handoff/1'}]
         new['evidence'] += [{'kind':'status','ref':ref,'status':'observed'} for ref in ('status/1','release/1','claim/1')]
         transfer={'contract_version':'1.0','task_id':'ISSUE-1','reason':'usage_limit','attempt':1,
-                  'max_attempts':2,'previous_agent_id':'agent-a','previous_agent_stopped':True,
+                  'max_attempts':3,'previous_agent_id':'agent-a','previous_agent_stopped':True,
                   'previous_agent_status_ref':'status/1','previous_role_released':True,
                   'previous_release_ref':'release/1','checkpoint_ref':'checkpoint/1',
                   'handoff_ref':'handoff/1','evidence_refs':['test/1'],
