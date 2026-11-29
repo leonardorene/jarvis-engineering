@@ -76,6 +76,21 @@ class InstallerTests(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 self.run_cli(home,'rollback','--backup',installed['backup'])
 
+    def test_legacy_rollback_refuses_unrelated_hook_edit_after_install(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp)/'home'; home.mkdir()
+            settings=home/'.claude/settings.json'; settings.parent.mkdir()
+            settings.write_text(json.dumps({'hooks':{'Stop':[{'hooks':[{'type':'command','command':'echo existing'}]}]}}))
+            installed=json.loads(self.run_cli(home,'install')); manifest=Path(installed['backup'])/'manifest.json'
+            data=json.loads(manifest.read_text())
+            for record in data['files']: record.pop('installed_sha256')
+            manifest.write_text(json.dumps(data))
+            edited=json.loads(settings.read_text()); edited['hooks']['Stop'].append({'hooks':[{'type':'command','command':'echo user-added'}]})
+            settings.write_text(json.dumps(edited,indent=2)+'\n'); before=settings.read_text()
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_cli(home,'rollback','--backup',installed['backup'])
+            self.assertEqual(settings.read_text(),before)
+
     def test_ambiguous_owned_hooks_fail_before_install(self):
         with tempfile.TemporaryDirectory() as temp:
             home=Path(temp)/'home'; home.mkdir()
