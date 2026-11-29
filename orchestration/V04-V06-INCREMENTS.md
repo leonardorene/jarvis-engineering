@@ -46,3 +46,13 @@ python3 orchestration/economy.py context low
 python3 orchestration/economy.py report execution.json:metrics.json
 python3 orchestration/validate.py provider record.json
 ```
+
+## Remaining v0.4.0 blockers (2026-11-29)
+Open, none resolved by this branch:
+1. **Real unavailability not exercised:** a crashed, hung or still-writing owner; the drill simulated it with an idle, reachable owner.
+2. **`agent stop` / `--cascade` not exercised** in any drill.
+3. **No native orphaned-role recovery** in Traycer CLI 1.5.4 (only the holder can relinquish); `chmod` write protection is reversible and does not bind agents of the same user.
+4. **Cross-provider fallback never run.** Codex (5h window, resets 2026-11-29T20:42Z) and Claude (weekly window, resets 2026-11-30T06:59Z) were at their limits at last read; Antigravity stays disabled pending Google/Traycer replies.
+5. **Metrics unmeasured:** tokens, cost and quota telemetry for Copilot are `null`; the 319/1500 AIC figure is operator-reported.
+6. **memory-core CI incident undetermined:** not reproduced in 20 bounded local runs (see `evidence/ci-incident-memory-core/`).
+7. **Review and merge pending:** PR #3 is ready for review against `codex/jarvis-v0.3-contracts`, which is itself unmerged (PR #2). v0.5.0 work happens in another session and is not touched here.
