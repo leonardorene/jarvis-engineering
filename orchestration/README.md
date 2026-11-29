@@ -64,3 +64,7 @@ No orchestrator, daemon or service is added. In a new session the coordinator: (
 ## v0.4/v0.6 increments (separate branch)
 
 Resilience, provider-state and economy helpers live on `codex/jarvis-v0.4-resilience`, not in the v0.3.0 candidate. See `V04-V06-INCREMENTS.md`.
+
+## v0.5 Engineering Intelligence (separate branch)
+
+Read-only backlog analysis, readiness, risk, mission planning, reconciliation and prioritization: see `INTEL-V05.md` and `jarvis_intel.py`.
