@@ -206,5 +206,16 @@ class ContractsTests(unittest.TestCase):
         for leak in ('/Users/','732677e5','82145c1d','7da2ae49'):
             self.assertNotIn(leak,text)
 
+    def test_ownership_transfer_evidence_validates(self):
+        ev=Path(__file__).resolve().parents[1]/'evidence/ownership-transfer-2026-11-29'
+        load=lambda n: json.loads((ev/n).read_text())
+        for n in ('checkpoint0.json','checkpoint1-partial.json','handoff-result.json'):
+            self.assertEqual(validate('execution',load(n)),[],n)
+        self.assertEqual(validate('fallback',load('transfer.json')),[])
+        self.assertEqual(validate_handoff(load('checkpoint1-partial.json'),load('handoff-result.json'),load('transfer.json')),[])
+        text=''.join(p.read_text() for p in ev.iterdir())
+        for leak in ('/Users/','732677e5','7da2ae49','6e619804'):
+            self.assertNotIn(leak,text)
+
 
 if __name__=='__main__': unittest.main()

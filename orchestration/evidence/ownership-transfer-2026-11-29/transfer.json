@@ -1,0 +1,26 @@
+{
+  "contract_version": "1.0",
+  "task_id": "DRILL-XFER-1",
+  "reason": "execution_failure",
+  "attempt": 1,
+  "max_attempts": 3,
+  "previous_agent_id": "original-executor",
+  "previous_agent_stopped": true,
+  "previous_agent_status_ref": "status/old-idle",
+  "previous_role_released": true,
+  "previous_release_ref": "release/old-role",
+  "checkpoint_ref": "sha256:a98edcc6bba8",
+  "handoff_ref": "handoff/xfer-1",
+  "evidence_refs": [
+    "test/xfer-partial"
+  ],
+  "new_executor": {
+    "agent_id": "successor-executor",
+    "provider": "copilot",
+    "model": "claude-haiku-5.5",
+    "reasoning": "low"
+  },
+  "new_owner_claim_verified": true,
+  "new_claim_ref": "claim/new-role",
+  "state": "transferred"
+}

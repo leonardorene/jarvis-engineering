@@ -1,0 +1,94 @@
+{
+  "contract_version": "1.0",
+  "task": {
+    "id": "DRILL-XFER-1",
+    "objective": "Implement add, sub, mul in xfer/ops.py (same-provider ownership transfer drill)",
+    "source_ref": "xfer/test_ops.py"
+  },
+  "executor": {
+    "provider": "copilot",
+    "model": "claude-haiku-5.5",
+    "reasoning": "low",
+    "agent_id": "successor-executor"
+  },
+  "ownership": {
+    "coordinator_id": "coordinator-agent",
+    "executor_id": "successor-executor",
+    "reviewer_id": "coordinator-agent"
+  },
+  "review": {
+    "required": false,
+    "status": "pending",
+    "evidence_ref": null
+  },
+  "quality_profile": "service_logic",
+  "worktree": {
+    "path": "/tmp/jarvis-drill/xfer",
+    "branch": "master",
+    "head": "57b14d2f1b90"
+  },
+  "artifacts": [
+    {
+      "kind": "checkpoint",
+      "ref": "git:57b14d2f1b90"
+    },
+    {
+      "kind": "checkpoint",
+      "ref": "sha256:a98edcc6bba8"
+    },
+    {
+      "kind": "handoff",
+      "ref": "handoff/xfer-1"
+    },
+    {
+      "kind": "checkpoint",
+      "ref": "sha256:ad1102fd6d1b"
+    }
+  ],
+  "evidence": [
+    {
+      "kind": "test",
+      "ref": "test/xfer-partial",
+      "status": "observed"
+    },
+    {
+      "kind": "status",
+      "ref": "status/old-idle",
+      "status": "observed"
+    },
+    {
+      "kind": "status",
+      "ref": "release/old-role",
+      "status": "observed"
+    },
+    {
+      "kind": "status",
+      "ref": "claim/new-role",
+      "status": "observed"
+    },
+    {
+      "kind": "test",
+      "ref": "test/xfer-final",
+      "status": "observed"
+    }
+  ],
+  "tests": [
+    {
+      "id": "unit",
+      "required": true,
+      "status": "passed",
+      "evidence_ref": "test/xfer-final"
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "all-ops",
+      "required": true,
+      "status": "pending",
+      "evidence_ref": null
+    }
+  ],
+  "blockers": [],
+  "state": "handoff",
+  "next_step": "Coordinator verifies, then validating"
+}
