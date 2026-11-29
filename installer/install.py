@@ -77,9 +77,9 @@ def atomic_bytes(path, content, mode=0o600):
 def files(home):
     return [home/'.agents/jarvis-memory/jarvis_memory.py',home/'.codex/hooks.json',home/'.claude/settings.json']
 
-def build_updates(source,targets):
+def build_updates(source,targets,bases=None):
     updates=[source.read_bytes()]
-    for path,provider in zip(targets[1:],('codex','claude')):
+    for path,provider in zip((bases or targets)[1:],('codex','claude')):
         updates.append((json.dumps(update_config(path,provider,targets[0]),indent=2,ensure_ascii=False)+'\n').encode())
     return updates
 
@@ -101,8 +101,11 @@ def main():
             current=digest(path) if path.exists() else None
             installed=record.get('installed_sha256')
             if installed is None:
-                # Pre-v0.2.1 backups did not record the installed hash; accept only what this installer would write.
-                if legacy is None: legacy=[hashlib.sha256(c).hexdigest() for c in build_updates(ROOT/'memory-core/jarvis_memory.py',targets)]
+                # Pre-v0.2.1 backups did not record the installed hash. Rebuild it from the backed-up files only
+                # (never current ones); if this installer would not have produced the current file, refuse.
+                if legacy is None:
+                    bases=[a.backup/str(j) if manifest['files'][j]['existed'] else a.backup/'absent' for j in range(len(targets))]
+                    legacy=[hashlib.sha256(c).hexdigest() for c in build_updates(ROOT/'memory-core/jarvis_memory.py',targets,bases)]
                 installed=legacy[i]
             if current not in (previous,installed):
                 raise ValueError(f'rollback conflict: {path}')
