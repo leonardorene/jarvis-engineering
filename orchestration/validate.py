@@ -221,7 +221,7 @@ def validate_metrics_against_execution(metrics, execution):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('kind', choices=('execution', 'metrics', 'fallback', 'route', 'cost', 'handoff'))
+    parser.add_argument('kind', choices=('execution', 'metrics', 'fallback', 'route', 'cost', 'handoff', 'provider'))
     parser.add_argument('file', type=Path)
     parser.add_argument('next_file', type=Path, nargs='?')
     parser.add_argument('--transfer', type=Path)
