@@ -26,7 +26,7 @@ The core uses the standard library. Its default vault is `~/Documents/Obsidian V
 
 `contracts/memory-policy.md` documents the portable adapter contract. The operational vault remains canonical. The installer changes only the memory core and provider hook entries. It preserves all unrelated Codex/Claude settings and does not move or copy skills. The four operational skills remain centralized at their current shared paths, including legacy compatibility links.
 
-The v0.2.1 candidate preserves existing hook entry metadata (`matcher`, `statusMessage`, `additionalContextLimit`, and unknown fields), unrelated commands and command attributes during an upgrade. Identical target bytes are not rewritten. The published v0.2.0 tag remains unchanged; this branch does not install or publish v0.2.1 or v0.3.0.
+The v0.2.1 candidate preserves existing hook entry metadata (`matcher`, `statusMessage`, `additionalContextLimit`, and unknown fields), unrelated commands and command attributes during an upgrade. Identical target bytes are not rewritten. Rollback checks target and backup integrity before changing files, so later edits are not overwritten. Ambiguous duplicate Jarvis hooks stop installation. The published v0.2.0 tag remains unchanged; this branch does not install or publish v0.2.1 or v0.3.0.
 
 Use an explicit target home. Inspect with `preflight` and `dry-run`, then run `install` and `verify`. Installation reports a backup path; `rollback --backup PATH` restores the exact pre-install files. The installer does not touch an operational home during its tests.
 

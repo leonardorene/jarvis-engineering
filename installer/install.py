@@ -25,7 +25,9 @@ def desired(provider, script):
     return {event: {'hooks': [{'type': 'command', 'command': hook_command(provider,event,script), **({} if event == 'SessionStart' else {'timeout': 2})}]} for event in EVENTS}
 
 def owned(entry):
-    return any('jarvis_memory.py' in h.get('command','') for h in entry.get('hooks',[]) if isinstance(h,dict))
+    commands = entry.get('hooks', [])
+    if not isinstance(commands,list): raise ValueError('invalid hook commands')
+    return any(isinstance(h,dict) and isinstance(h.get('command'),str) and 'jarvis_memory.py' in h['command'] for h in commands)
 
 def update_config(path, provider, script):
     data = json.loads(path.read_text()) if path.exists() else {}
@@ -34,6 +36,8 @@ def update_config(path, provider, script):
     for event, entry in desired(provider,script).items():
         current = hooks.get(event,[])
         if not isinstance(current,list): raise ValueError(f'invalid {event}: {path}')
+        if sum(isinstance(e,dict) and owned(e) for e in current)>1:
+            raise ValueError(f'ambiguous Jarvis {event} hooks: {path}')
         replacement = entry
         updated = []
         found = False
@@ -44,8 +48,10 @@ def update_config(path, provider, script):
             # Keep the provider's event metadata and any unrelated commands.
             replacement = dict(existing)
             commands = []
+            if sum(isinstance(h,dict) and isinstance(h.get('command'),str) and 'jarvis_memory.py' in h['command'] for h in existing['hooks'])>1:
+                raise ValueError(f'ambiguous Jarvis {event} commands: {path}')
             for command in existing['hooks']:
-                if isinstance(command,dict) and 'jarvis_memory.py' in command.get('command',''):
+                if isinstance(command,dict) and isinstance(command.get('command'),str) and 'jarvis_memory.py' in command['command']:
                     changed = dict(command)
                     changed['command'] = entry['hooks'][0]['command']
                     if event != 'SessionStart': changed.setdefault('timeout',2)
@@ -81,12 +87,21 @@ def main():
         if not a.backup: p.error('--backup required')
         manifest=json.loads((a.backup/'manifest.json').read_text())
         if manifest['home'] != str(home): raise ValueError('backup target mismatch')
+        # Check all targets before changing any; preserve edits made after install.
+        for i,path in enumerate(targets):
+            record=manifest['files'][i]
+            previous=record['sha256'] if record['existed'] else None
+            current=digest(path) if path.exists() else None
+            if current not in (previous,record.get('installed_sha256')):
+                raise ValueError(f'rollback conflict: {path}')
+            if record['existed'] and digest(a.backup/str(i))!=record['sha256']:
+                raise ValueError('backup integrity failure')
         for i,path in enumerate(targets):
             record=manifest['files'][i]
             if record['existed']:
                 source=a.backup/str(i)
-                if digest(source)!=record['sha256']: raise ValueError('backup integrity failure')
-                atomic_bytes(path,source.read_bytes(),record['mode'])
+                if not path.exists() or digest(path)!=record['sha256']:
+                    atomic_bytes(path,source.read_bytes(),record['mode'])
             elif path.exists(): path.unlink()
         print('rollback verified'); return
     source=ROOT/'memory-core/jarvis_memory.py'
@@ -117,8 +132,10 @@ def main():
         for path,content,record in zip(targets,updates,manifest['files']):
             if not path.exists() or path.read_bytes()!=content:
                 atomic_bytes(path,content,record['mode'])
+            record['installed_sha256']=digest(path)
         if digest(script)!=digest(source): raise ValueError('installed core integrity failure')
         for path,provider in zip(targets[1:],('codex','claude')): json.loads(path.read_text())
+        atomic_bytes(backup/'manifest.json',json.dumps(manifest).encode())
     except Exception:
         for i,path in enumerate(targets):
             if manifest['files'][i]['existed']: atomic_bytes(path,(backup/str(i)).read_bytes(),manifest['files'][i]['mode'])

@@ -22,6 +22,9 @@ class InstallerTests(unittest.TestCase):
             core=home/'.agents/jarvis-memory/jarvis_memory.py'; core.write_text('old version')
             third=json.loads(self.run_cli(home,'install')); self.run_cli(home,'verify')
             self.run_cli(home,'rollback','--backup',third['backup']); self.assertEqual(core.read_text(),'old version')
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_cli(home,'rollback','--backup',second['backup'])
+            core.write_bytes(SCRIPT.parents[1].joinpath('memory-core/jarvis_memory.py').read_bytes())
             self.run_cli(home,'rollback','--backup',second['backup']); self.run_cli(home,'verify')
             self.run_cli(home,'rollback','--backup',first['backup']); self.assertEqual(json.loads(settings.read_text()),original)
             self.assertFalse(core.exists()); self.assertFalse((home/'.codex/hooks.json').exists())
@@ -47,4 +50,38 @@ class InstallerTests(unittest.TestCase):
             before={str(path):path.stat().st_ino for path in (config,home/'.claude/settings.json',home/'.agents/jarvis-memory/jarvis_memory.py')}
             self.run_cli(home,'install')
             self.assertEqual(before,{name:Path(name).stat().st_ino for name in before})
+
+    def test_rollback_refuses_concurrent_edit_without_partial_restore(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp)/'home'; home.mkdir()
+            installed=json.loads(self.run_cli(home,'install'))
+            config=home/'.codex/hooks.json'; config.write_text('{"user":"new"}')
+            core=home/'.agents/jarvis-memory/jarvis_memory.py'
+            before=core.read_bytes()
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_cli(home,'rollback','--backup',installed['backup'])
+            self.assertEqual(config.read_text(),'{"user":"new"}')
+            self.assertEqual(core.read_bytes(),before)
+
+    def test_ambiguous_owned_hooks_fail_before_install(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp)/'home'; home.mkdir()
+            config=home/'.codex/hooks.json'; config.parent.mkdir()
+            entry={'hooks':[{'type':'command','command':'python3 jarvis_memory.py codex-hook'}]}
+            config.write_text(json.dumps({'hooks':{'SessionStart':[entry,entry]}}))
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_cli(home,'dry-run')
+            self.assertFalse((home/'.agents/jarvis-memory/jarvis_memory.py').exists())
+
+    def test_rollback_checks_all_backups_before_restore(self):
+        with tempfile.TemporaryDirectory() as temp:
+            home=Path(temp)/'home'; home.mkdir()
+            config=home/'.claude/settings.json'; config.parent.mkdir()
+            config.write_text('{"theme":"dark"}')
+            installed=json.loads(self.run_cli(home,'install'))
+            core=home/'.agents/jarvis-memory/jarvis_memory.py'; before=core.read_bytes()
+            Path(installed['backup'],'2').write_text('corrupt')
+            with self.assertRaises(subprocess.CalledProcessError):
+                self.run_cli(home,'rollback','--backup',installed['backup'])
+            self.assertEqual(core.read_bytes(),before)
 if __name__=='__main__': unittest.main()
