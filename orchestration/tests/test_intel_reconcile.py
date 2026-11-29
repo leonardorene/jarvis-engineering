@@ -5,7 +5,11 @@ import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from intel_helpers import *
-from intel.reconcile import reconcile
+from intel import reconcile as _reconcile
+import functools
+
+ALL = {'github': True, 'executions': True}
+reconcile = functools.partial(_reconcile.reconcile, collected=ALL)
 
 
 def kinds(res, **where):
@@ -33,6 +37,7 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(kinds(r, kind='pr_without_issue'), [('pr_without_issue', None, 'o/r#14')])
         self.assertEqual({f['pr'] for f in r['findings'] if f['kind'] == 'pending_tests'}, {'o/r#10', 'o/r#13', 'o/r#14'})
         self.assertEqual(r['findings'][0]['severity'], 'high')
+        self.assertNotIn('Reopen', ' '.join(f['recommendation'] for f in r['findings']))
 
     def test_done_with_merged_green_pr_or_complete_execution_is_clean(self):
         self.assertEqual(reconcile([mk('A-1', 'Done')], [pr(1, refs=['A-1'])], [])['findings'], [])
@@ -46,7 +51,7 @@ class ReconcileTests(unittest.TestCase):
 
     def test_unknown_ci_is_not_treated_as_success(self):
         r = reconcile([mk('A-1', 'Done')], [pr(1, ci='unknown', refs=['A-1'])], [])
-        self.assertEqual({f['kind'] for f in r['findings']}, {'done_without_evidence', 'pending_tests'})
+        self.assertEqual({f['kind'] for f in r['findings']}, {'evidence_not_collected', 'pending_tests'})
 
     def test_open_pr_without_issue_only_when_open(self):
         self.assertEqual(kinds(reconcile([], [pr(1, 'open', 'success')], [])), [('pr_without_issue', None, 'o/r#1')])

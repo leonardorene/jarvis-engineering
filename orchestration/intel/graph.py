@@ -86,8 +86,36 @@ def reachable(deps, start):
     return seen
 
 
+def transitive_blockers(deps, by_id, cycles, start):
+    """Root causes behind `start` that a direct-dependency check would miss: cycles, unresolved and canceled issues.
+
+    Walks explicit dependencies and stops at completed issues. Returns (kind, node, path) with kind in
+    cycle / unresolved / canceled; unresolved and canceled are listed only beyond the direct dependencies.
+    """
+    in_cycle = {n for c in cycles for n in c}
+    own = next((set(c) for c in cycles if start in c), set())
+    out, seen, todo = [], {start}, [(start, [start])]
+    while todo:
+        node, path = todo.pop(0)
+        for d in sorted(deps.get(node, ())):
+            if d in seen: continue
+            seen.add(d); p = path + [d]
+            issue = by_id.get(d)
+            if issue is None:
+                if len(p) > 2: out.append(('unresolved', d, p))
+                continue
+            if issue['state_type'] == 'completed': continue
+            if issue['state_type'] == 'canceled':
+                if len(p) > 2: out.append(('canceled', d, p))
+                continue
+            if d in in_cycle and d not in own: out.append(('cycle', d, p))
+            todo.append((d, p))
+    return out
+
+
 def scope_conflicts(issues, deps):
-    """Open issues with overlapping scope that no explicit dependency path orders: they cannot safely run in parallel."""
+    """Open issues with overlapping scope. A dependency path only orders their *start*: it never hides the overlap
+    (`ordered_by_dependency` says so), because an agent may still be active on the earlier one."""
     open_ = [i for i in issues if i['state_type'] not in DONE and i['scope']]
     out = []
     for n, a in enumerate(open_):
@@ -95,8 +123,8 @@ def scope_conflicts(issues, deps):
             shared = sorted({x for x in a['scope'] for y in b['scope'] if _overlap(x, y)} |
                             {y for x in a['scope'] for y in b['scope'] if _overlap(x, y)})
             if not shared: continue
-            if b['id'] in reachable(deps, a['id']) or a['id'] in reachable(deps, b['id']): continue
-            out.append({'issues': sorted([a['id'], b['id']]), 'shared_scope': shared, 'ordered_by_dependency': False})
+            ordered = b['id'] in reachable(deps, a['id']) or a['id'] in reachable(deps, b['id'])
+            out.append({'issues': sorted([a['id'], b['id']]), 'shared_scope': shared, 'ordered_by_dependency': ordered})
     return out
 
 

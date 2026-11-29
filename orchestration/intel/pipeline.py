@@ -2,6 +2,12 @@
 from intel import graph, planner, prioritize, readiness, reconcile, risk
 
 
+def collected_sources(snapshot):
+    """Which evidence sources were actually queried, from the snapshot's own provenance (not from what they returned)."""
+    s = snapshot.get('sources') or {}
+    return {'github': bool((s.get('github') or {}).get('repos')), 'executions': 'executions' in s}
+
+
 def analyze(snapshot, ctx=None, registry=None, now=None, known_benefit=None):
     ctx = ctx or {}
     issues = snapshot['issues']
@@ -20,7 +26,7 @@ def analyze(snapshot, ctx=None, registry=None, now=None, known_benefit=None):
             'acquired_at': snapshot['acquired_at'], 'counts': counts,
             'graph': {k: report[k] for k in ('explicit', 'hypotheses', 'cycles', 'order', 'excluded_from_order', 'unresolved_refs', 'scope_conflicts')},
             'assessments': assessments, 'readiness': records, 'prioritization': ranking,
-            'reconciliation': reconcile.reconcile(issues, snapshot['pull_requests'], snapshot['executions']),
+            'reconciliation': reconcile.reconcile(issues, snapshot['pull_requests'], snapshot['executions'], collected_sources(snapshot)),
             'missions': {k: v for k, v in plans.items()}}
 
 

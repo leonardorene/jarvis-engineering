@@ -17,16 +17,18 @@ from validate import _time
 
 
 def cmd_snapshot(a):
-    prs = []
+    prs, queried = [], set(a.gh_repo or [])
     for spec in a.prs or []:
         repo, _, path = spec.partition('=')
+        queried.add(repo)
         prs += [contracts.normalize_pr(p, repo) for p in adapters.load_json(path)]
     for repo in a.gh_repo or []: prs += adapters.fetch_prs(repo)
     label_repos = dict(x.split('=', 1) for x in a.label_repo or [])
     snap = contracts.build_snapshot(
         adapters.load_linear_export(a.linear), prs, adapters.load_json(a.executions) if a.executions else (),
         adapters.load_json(a.repositories) if a.repositories else None,
-        {'linear': {'kind': 'export', 'ref': Path(a.linear).name}, 'github': {'kind': 'gh-read-only' if a.gh_repo else 'export', 'repos': sorted({p['repo'] for p in prs})}},
+        {'linear': {'kind': 'export', 'ref': Path(a.linear).name}, 'github': {'kind': 'gh-read-only' if a.gh_repo else 'export', 'repos': sorted(queried)},
+         **({'executions': {'kind': 'export', 'ref': Path(a.executions).name}} if a.executions else {})},
         label_repos, datetime.now(timezone.utc).isoformat() if a.stamp else None)
     print(json.dumps(snap, indent=1, sort_keys=True))
 

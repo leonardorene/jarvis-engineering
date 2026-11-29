@@ -24,7 +24,14 @@ def refinement_reasons(issue):
     return out
 
 
-def blocker_reasons(issue, issues_by_id, report, ctx, gates):
+def active_ids(issues_by_id, prs, ctx):
+    """Issues an agent may still be working on: started, with an open linked PR, or claimed."""
+    out = {i for i, x in issues_by_id.items() if x['state_type'] == 'started'}
+    out |= {r for p in prs if p['state'] == 'open' for r in p['issue_refs']}
+    return out | {c.get('scope') for c in (ctx.get('claims') or [])}
+
+
+def blocker_reasons(issue, issues_by_id, report, ctx, gates, prs=()):
     out, iid = [], issue['id']
     if issue['description_truncated']:
         out.append(_reason('description_truncated', 'description is truncated in the source payload; fetch the full issue'))
@@ -37,6 +44,11 @@ def blocker_reasons(issue, issues_by_id, report, ctx, gates):
         if d is None: out.append(_reason('dependency_unresolved', f'{dep} is not in the snapshot'))
         elif d['state_type'] == 'canceled': out.append(_reason('dependency_canceled', f'{dep} was canceled; the dependency needs a decision'))
         elif d['state_type'] != 'completed': out.append(_reason('dependency_open', f'{dep} is {d["state"] or "in unknown state"}'))
+    labels = {'cycle': ('blocked_by_cycle', 'depends (transitively) on a dependency cycle at {0}, via {1}'),
+              'unresolved': ('blocked_by_unresolved_dependency', 'depends (transitively) on {0}, which is not in the snapshot, via {1}'),
+              'canceled': ('blocked_by_canceled_dependency', 'depends (transitively) on canceled {0}, via {1}')}
+    for kind, node, path in graph.transitive_blockers(report['deps'], issues_by_id, report['cycles'], iid):
+        out.append(_reason(labels[kind][0], labels[kind][1].format(node, ' -> '.join(path))))
     auth = (ctx.get('authorizations') or {}).get(iid)
     if auth is not True: out.append(_reason('authorization_denied' if auth is False else 'authorization_unknown', f'no authorization granted for {iid}'))
     repos = issue['repos']
@@ -44,17 +56,20 @@ def blocker_reasons(issue, issues_by_id, report, ctx, gates):
     for r in repos:
         avail = ((ctx.get('workspaces') or {}).get(r) or {}).get('available')
         if avail is not True: out.append(_reason('workspace_unavailable' if avail is False else 'workspace_unknown', f'workspace {r!r} is not confirmed available'))
-    claims = ctx.get('claims') or []
+    claims = ctx.get('claims')
+    if claims is None: out.append(_reason('ownership_unknown', 'no claim registry supplied; absence of ownership conflicts is unconfirmed'))
+    claims = claims or []
     for s in issue['scope']:
         errs = can_claim(claims, {'role': f'executor:{iid}', 'scope': s, 'agent': f'candidate:{iid}'})
         errs += [f'scope {s!r} overlaps claimed {c["scope"]!r} held by {c["agent"]}' for c in claims
                  if c.get('scope') != s and c.get('scope') and graph._overlap(s, str(c['scope'])) and c['agent'] != f'candidate:{iid}']
         out += [_reason('ownership_conflict', e) for e in errs]
+    active = active_ids(issues_by_id, prs, ctx)
     for other in issues_by_id.values():
-        if other['id'] != iid and other['state_type'] == 'started' and other['scope'] and issue['scope']:
+        if other['id'] != iid and other['id'] in active and other['state_type'] not in graph.DONE and other['scope'] and issue['scope']:
             shared = [s for s in issue['scope'] for t in other['scope'] if graph._overlap(s, t)]
-            ordered = other['id'] in graph.reachable(report['deps'], iid) or iid in graph.reachable(report['deps'], other['id'])
-            if shared and not ordered: out.append(_reason('ownership_conflict', f'scope shared with in-progress {other["id"]}: {sorted(set(shared))[0]}'))
+            # an explicit dependency orders the work but does not release the scope while the other issue is still active
+            if shared: out.append(_reason('ownership_conflict', f'scope shared with active {other["id"]}: {sorted(set(shared))[0]}'))
     available = ctx.get('available_gates')
     if available is None: out.append(_reason('gate_availability_unknown', 'no information on which quality gates can run'))
     else:
@@ -70,7 +85,7 @@ def classify(issue, issues_by_id, report, ctx, gates, prs=()):
     linked_open = [p for p in prs if iid in p['issue_refs'] and p['state'] == 'open']
     claimed = [c for c in (ctx.get('claims') or []) if c.get('scope') == iid]
     refine = refinement_reasons(issue)
-    block = blocker_reasons(issue, issues_by_id, report, ctx, gates)
+    block = blocker_reasons(issue, issues_by_id, report, ctx, gates, prs)
     if issue['state_type'] == 'started' or linked_open or claimed:
         why = ['state is ' + str(issue['state'])] if issue['state_type'] == 'started' else []
         why += [f'open PR {p["repo"]}#{p["number"]}' for p in linked_open] + [f'claimed by {c["agent"]}' for c in claimed]

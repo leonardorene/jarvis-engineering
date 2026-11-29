@@ -30,6 +30,17 @@ SPEC_GATES = {
     'independent_review': r'independent review|revis[aã]o independente',
 }
 DOC_LABELS = {'docs', 'documentation'}
+LEVELS = ('low', 'medium', 'high')
+KNOWN_GATES = {g for gates in QUALITY.values() for g in gates}
+
+
+def explicit_requirements(issue):
+    """Human-declared `risk:<level>` and `gate:<name>` labels. Unknown values are reported, never silently applied."""
+    labels = [l.lower() for l in issue['labels']]
+    levels = [l[5:] for l in labels if l.startswith('risk:')]
+    gates = [l[5:] for l in labels if l.startswith('gate:')]
+    return {'risk': [l for l in levels if l in LEVELS], 'gates': sorted({g for g in gates if g in KNOWN_GATES}),
+            'ignored': sorted([f'risk:{l}' for l in levels if l not in LEVELS] + [f'gate:{g}' for g in gates if g not in KNOWN_GATES])}
 
 
 def _hits(table, text):
@@ -49,12 +60,34 @@ def classify_complexity(issue, open_dependencies=0):
 
 
 def classify_risk(issue):
-    """Risk level, signals and quality profiles. Absent signals on an under-specified issue stay `unknown`, never `low`."""
+    """Keyword *heuristic* risk, adjusted by explicit human requirements; always flagged for human review when it matters.
+
+    `basis` is `heuristic` or `explicit`. An explicit `risk:` label may raise the level and, when it names a lower level than the
+    keywords found, the higher one is kept and the conflict is flagged (`review: required`): keywords never lower a human's
+    requirement and a label never silently lowers a keyword hit. Absent signals on an under-specified issue stay `unknown`.
+    """
+    r = _heuristic_risk(issue)
+    ex = explicit_requirements(issue)
+    r['explicit'] = {k: v for k, v in ex.items() if v}
+    if ex['risk']:
+        want = max(ex['risk'], key=LEVELS.index)
+        have = r['level']
+        if have == 'unknown' or LEVELS.index(want) > LEVELS.index(have):
+            r['level'], r['basis'], r['review'] = want, 'explicit', 'none'
+            r['signals'] = r['signals'] + [f'explicit requirement: risk:{want}']
+            r['profiles'] = sorted(set(r['profiles']) | ({'high_risk'} if want == 'high' else set()) or {'service_logic'})
+            r['provisional'] = False
+        elif LEVELS.index(want) < LEVELS.index(have):
+            r['review'] = 'required'; r['signals'] = r['signals'] + [f'label risk:{want} is below the keyword heuristic ({have}); higher kept, human to decide']
+    return r
+
+
+def _heuristic_risk(issue):
     text, labels = issue['text'], {l.lower() for l in issue['labels']}
     high, medium = _hits(HIGH_RISK, text), _hits(MEDIUM_RISK, text)
     cross = len(issue['repos']) >= 2
     if not issue['description_present'] or not (issue['acceptance_criteria'] or issue['scope']):
-        return {'level': 'unknown', 'signals': ['insufficient specification to judge'], 'profiles': ['service_logic'], 'provisional': True}
+        return {'level': 'unknown', 'signals': ['insufficient specification to judge'], 'profiles': ['service_logic'], 'provisional': True, 'basis': 'heuristic', 'review': 'required'}
     profiles, signals = [], [f'high-risk: {s}' for s in high] + [f'medium: {s}' for s in medium] + (['cross-service'] if cross else [])
     if high: level, profiles = 'high', ['high_risk']
     elif cross or medium: level = 'medium'
@@ -65,7 +98,8 @@ def classify_risk(issue):
     elif not high and 'api_contract' in medium and not cross and not profiles: profiles.append('integration')
     if level == 'medium' and not profiles: profiles = ['service_logic']
     if level == 'low' and not signals: signals = ['no risk signals found in a specified issue']
-    return {'level': level, 'signals': signals, 'profiles': sorted(set(profiles)), 'provisional': False}
+    return {'level': level, 'signals': signals, 'profiles': sorted(set(profiles)), 'provisional': False, 'basis': 'heuristic',
+            'review': 'recommended' if level == 'low' else 'none'}
 
 
 def select_gates(profiles, text=''):
@@ -78,4 +112,6 @@ def select_gates(profiles, text=''):
 def assess(issue, open_dependencies=0):
     risk = classify_risk(issue)
     gates = select_gates(risk['profiles'], issue['text'])
+    extra = risk['explicit'].get('gates', [])
+    gates = {**gates, 'spec_required_gates': sorted(set(gates['spec_required_gates']) | set(extra)), 'gates': sorted(set(gates['gates']) | set(extra))}
     return {'id': issue['id'], 'risk': risk, 'complexity': classify_complexity(issue, open_dependencies), **gates}

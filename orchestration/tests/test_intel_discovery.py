@@ -119,10 +119,11 @@ class GraphTests(unittest.TestCase):
         self.assertEqual([x['issues'] for x in c], [['SNL-3', 'SNL-8']])
         self.assertIn('backend/core/booking/reschedule', c[0]['shared_scope'])
 
-    def test_scope_conflict_not_reported_when_ordered_by_dependency(self):
+    def test_scope_conflict_is_kept_but_marked_when_ordered_by_dependency(self):
         a = contracts.normalize_issue({'id': 'A-1', 'statusType': 'unstarted', 'description': '## Scope\n- `x/y`', 'relations': {}})
         b = contracts.normalize_issue({'id': 'A-2', 'statusType': 'unstarted', 'description': '## Scope\n- `x/y/z`', 'relations': {'blockedBy': [{'id': 'A-1'}]}})
-        self.assertEqual(graph.analyze([a, b])['scope_conflicts'], [])
+        c = graph.analyze([a, b])['scope_conflicts']
+        self.assertEqual([(x['issues'], x['ordered_by_dependency']) for x in c], [(['A-1', 'A-2'], True)])
 
     def test_unrelated_prefix_names_do_not_overlap(self):
         self.assertFalse(graph._overlap('backend/core', 'backend/core2'))

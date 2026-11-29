@@ -65,7 +65,7 @@ def plan_mission(issue, readiness_rec, assessment, deps_report, registry=None, n
         'scope': issue['scope'], 'acceptance_criteria': issue['acceptance_criteria'],
         'steps': build_steps(issue, gates), 'roles': build_roles(gates),
         'quality_gates': {'profiles': assessment['risk']['profiles'], 'gates': gates, 'spec_required_gates': assessment['spec_required_gates']},
-        'risk': {'level': assessment['risk']['level'], 'signals': assessment['risk']['signals']},
+        'risk': {'level': assessment['risk']['level'], 'signals': assessment['risk']['signals'], 'basis': assessment['risk']['basis'], 'human_review': assessment['risk']['review']},
         'complexity': {'level': level, 'signals': assessment['complexity']['signals']},
         'context_budget': context_plan(level),
         'economy_policy': {'additional_cost_brl': 0, 'reserve_percent': PROVIDER_POLICY['reserve_percent'],
