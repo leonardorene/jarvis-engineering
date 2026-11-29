@@ -11,7 +11,12 @@ Status: the same-provider variant (Copilot to Copilot, simulated reason) passed 
 1. **Checkpoint**: write an `execution` record (state, worktree path/branch/HEAD, artifacts, evidence, blockers, next step); `validate.py execution`; hash it.
 2. **Observe old executor**: `traycer agent list` (activity) and, if needed, `traycer agent transcript`. Save the observation as `status` evidence.
 3. **Stop**: `traycer agent stop --id <old>` only if a turn is in progress; list again and confirm idle.
-4. **Release role**: `traycer agent role list`, then have the **holder** relinquish its exact claim by message (the coordinator's own `relinquish` is refused for another agent's claim); verify absence in the registry, not from the agent's self-report (one report was stale). Roles are signals, not locks: resolve overlapping claims explicitly. If the holder is unavailable, no native force-release or orphan recovery exists in CLI 1.5.4: record it, mark the claim stale, and claim a differently named role.
+4. **Release role**: `traycer agent role list`, then have the **holder** relinquish its exact claim by message (the coordinator's own `relinquish` is refused for another agent's claim); verify absence in the registry, not from the agent's self-report (one report was stale). Roles are signals, not locks: resolve overlapping claims explicitly. If the holder is unavailable and cannot release its role, no native force-release or orphan recovery exists in CLI 1.5.4, and the transfer is **not validated by the current contract**:
+   - do not record `previous_role_released: true`;
+   - preserve the checkpoint;
+   - marking the claim stale and claiming a differently named role does **not** guarantee exclusive write access (roles are signals, not locks), so the old owner could still write;
+   - proceed only with a verifiably isolated successor workspace, otherwise keep the execution blocked;
+   - candidate strategy, **not yet demonstrated in this scenario**: a separate Git worktree per owner, with the old owner's worktree left untouched and its output reconciled only after verification. No mechanism was implemented.
 5. **Select and create**: new agent with explicit harness/model/reasoning/permission mode and `--cwd <repo path>` (not `folderless`). Verify `dir` in `agent list`.
 6. **Claim role** for the new executor; list to verify.
 7. **Deliver handoff**: `traycer agent send --expect-reply --to <new>` with the checkpoint path and pinned contract paths, not transcripts. Record the `responseId`.
