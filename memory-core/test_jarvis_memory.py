@@ -55,6 +55,12 @@ class JarvisMemoryTests(unittest.TestCase):
         self.assertIn("jarvis-memory:v1", result)
         self.assertLess(jm.estimate_tokens(jm.AUTO_PERSIST_CONTEXT), 180)
 
+    def test_bootstrap_advertises_scoped_history_search(self):
+        for cwd in (Path('/repo/Sinali'), Path('/repo/unknown')):
+            result = jm.bootstrap(cwd, budget=1000, vault=self.vault)
+            self.assertIn('search --cwd "$PWD" --budget 4000 "consulta"', result)
+            self.assertIn('verify the scope before writing', result)
+
     def test_query_selectively_recovers_archive_sections(self):
         result = jm.search(Path("/repo/Sinali"), "origin target shared checkout", 1000, self.vault)
         self.assertIn("QA Contract", result)

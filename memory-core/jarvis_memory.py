@@ -27,7 +27,8 @@ MAX_MARKER_SCAN = 12_000
 MAX_PENDING_PER_FLUSH = 10
 MAX_PENDING_PER_SESSION_END = 100
 MEMORY_MARKER_RE = re.compile(r"<!--\s*jarvis-memory:v1\s+(\{.*?\})\s*-->", re.DOTALL)
-AUTO_PERSIST_CONTEXT = """For meaningful reusable decisions, learnings, blockers, or handoffs from this task, append exactly one hidden HTML comment at the very end of your final response, using this JSON shape: <!-- jarvis-memory:v1 {\"kind\":\"learning\",\"title\":\"short title\",\"body\":\"concise reusable fact\",\"source\":\"evidence reference\",\"status\":\"confirmed\"} -->. Allowed kinds: decision, learning, blocker, handoff. Use status confirmed, historical, inferred, proposed, or blocked. Omit the marker when the turn has no reusable knowledge. Never include credentials, personal data, transcripts, or full logs. Do not call the writer manually; the local Stop hook validates and persists this marker without another model call."""
+AUTO_PERSIST_CONTEXT = """Follow Jarvis/AGENTS.md. For reusable knowledge whose subject matches the mapped workspace, append exactly one final marker: <!-- jarvis-memory:v1 {\"kind\":\"learning\",\"title\":\"short title\",\"body\":\"concise fact\",\"source\":\"evidence\",\"status\":\"confirmed\"} -->. Kinds: decision, learning, blocker, handoff. Status: confirmed, historical, inferred, proposed, blocked. For no reusable knowledge, omit it. For another subject or unmapped workspace, verify scope before CLI write fallback; do not emit a marker or duplicate an item. Never include secrets, personal data, transcripts or full logs. Stop persists without another model call."""
+SEARCH_CONTEXT = 'For relevant history, run: python3 "$HOME/.agents/jarvis-memory/jarvis_memory.py" search --cwd "$PWD" --budget 4000 "consulta". The current workspace selects the project; verify the scope before writing.'
 SECRET_PATTERNS = [
     re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b"),
     re.compile(r"\bAKIA[A-Z0-9]{16}\b"),
@@ -101,6 +102,7 @@ def bootstrap(cwd: Path, budget: int = DEFAULT_BUDGET, query: str | None = None,
             blocks.append(("Canonical Jarvis shared rules", shared_rules.read_text(encoding="utf-8").strip()))
     if os.environ.get("JARVIS_AUTO_PERSIST_ENABLED") == "1":
         blocks.append(("Automatic curated memory handoff", AUTO_PERSIST_CONTEXT))
+    blocks.append(("Selective history", SEARCH_CONTEXT))
     identity = vault / "Jarvis" / "Active Context.md"
     if identity.is_file():
         blocks.append(("Shared identity and collaboration", identity.read_text(encoding="utf-8").strip()))

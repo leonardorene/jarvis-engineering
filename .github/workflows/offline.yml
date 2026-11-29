@@ -10,6 +10,10 @@ jobs:
           python-version: '3.12'
       - name: Memory core tests
         run: cd memory-core && python -m unittest -v test_jarvis_memory
+      - name: Installer lifecycle tests
+        run: python -m unittest discover -s installer -p "test_*.py" -v
+      - name: Instruction consistency
+        run: python scripts/check_contract.py
       - name: Harness self-check with synthetic skills
         run: |
           python harness/scripts/synthetic_skills.py "$RUNNER_TEMP/fixture-skills"
