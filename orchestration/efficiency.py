@@ -12,6 +12,7 @@ from validate import ROOT
 
 REGISTRY = json.loads((ROOT / 'contracts/model-capabilities.json').read_text())
 POLICY = json.loads((ROOT / 'contracts/efficiency-policy.json').read_text())
+RESERVE = json.loads((ROOT / 'contracts/provider-policy.json').read_text())['reserve_percent']  # single source of truth
 TIERS = ['low', 'medium', 'high']
 FIELDS = ('task_id', 'agent_id', 'provider', 'model', 'reasoning', 'tokens_input', 'tokens_output', 'context_tokens',
           'elapsed_seconds', 'outcome', 'rework_cycles', 'human_interventions', 'origin')
@@ -118,7 +119,7 @@ def flag_issues(rows):
 # ---- Budget Planner -------------------------------------------------------------------------------------------------
 def plan_budget(complexity, remaining_percent, reserve=None):
     """Admit only when remaining quota stays above the operational reserve; unknown remaining quota is never admitted."""
-    reserve = POLICY['reserve_percent'] if reserve is None else reserve
+    reserve = RESERVE if reserve is None else reserve
     tokens = POLICY['task_budget_tokens'][complexity]
     if remaining_percent is None: return {'admit': False, 'why': 'quota unknown', 'task_budget_tokens': tokens, 'reserve_percent': reserve}
     if remaining_percent <= reserve:
@@ -129,7 +130,7 @@ def plan_budget(complexity, remaining_percent, reserve=None):
 
 def project_quota(samples, reserve=None):
     """samples: [(epoch_seconds, used_percent)] fresh readings of one window. Linear burn needs enough points; else None."""
-    reserve = POLICY['reserve_percent'] if reserve is None else reserve
+    reserve = RESERVE if reserve is None else reserve
     pts = sorted(samples)
     if len(pts) < POLICY['min_samples_for_projection'] or pts[-1][0] == pts[0][0]:
         return {'projected': False, 'why': 'insufficient samples'}

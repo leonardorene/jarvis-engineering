@@ -1,62 +1,59 @@
+import json
 import sys
 import tempfile
 from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 import proactive as p
+from intel_helpers import context, pipeline, registry, snapshot
 
 
-def snap():
-    return {'tasks': [
-        {'id': 'A', 'state': 'done', 'linear_state': 'done', 'github_state': 'merged', 'spec_state': 'implemented', 'files': ['a']},
-        {'id': 'B', 'state': 'todo', 'depends_on': ['A'], 'priority': 2, 'files': ['b']},
-        {'id': 'C', 'state': 'todo', 'depends_on': ['B'], 'priority': 1, 'files': ['c']},
-        {'id': 'D', 'state': 'todo', 'depends_on': ['A'], 'priority': 2, 'files': ['d']},
-        {'id': 'E', 'state': 'blocked', 'blocked_by': ['external approval']},
-        {'id': 'F', 'state': 'done', 'linear_state': 'done', 'github_state': 'open'},
-        {'id': 'G', 'state': 'in_progress', 'linear_state': 'in_progress', 'github_state': 'merged'}],
-        'ci': [{'name': 'unit', 'status': 'pass', 'at': 1}, {'name': 'unit', 'status': 'fail', 'at': 2},
-               {'name': 'lint', 'status': 'fail', 'at': 1}, {'name': 'lint', 'status': 'fail', 'at': 2}],
-        'release': {'required': ['A', 'B']}}
+def analysis(): return pipeline.analyze(snapshot(), context(), registry())
 
 
 class ProactiveTests(unittest.TestCase):
-    def test_blocked_and_dependencies(self):
-        b = {x['id']: x['reasons'] for x in p.blocked_tasks(snap())}
-        self.assertEqual(set(b), {'C', 'E'}); self.assertIn('pending dependency B', b['C'])
-        self.assertEqual(p.pending_dependencies(snap()), [('C', 'B')])
-        missing = {'tasks': [{'id': 'X', 'state': 'todo', 'depends_on': ['ghost']}]}
-        self.assertEqual(p.pending_dependencies(missing), [('X', 'ghost')])
-
-    def test_divergences(self):
-        kinds = {(d['id'], d['kind']) for d in p.divergences(snap())}
-        self.assertEqual(kinds, {('F', 'linear_done_github_unmerged'), ('G', 'github_merged_linear_not_done')})
+    def test_report_reuses_v05_and_is_read_only(self):
+        a = analysis(); before = json.dumps(a, sort_keys=True)
+        r = p.health_report(a, release_required=['SNL-1'])
+        self.assertEqual(json.dumps(a, sort_keys=True), before); self.assertTrue(r['read_only'])
+        self.assertEqual(r['counts'], a['counts'])
+        self.assertEqual([m['id'] for m in r['next_missions']], [x['id'] for x in a['prioritization']['ranking'][:3]])
+        self.assertEqual({b['id'] for b in p.blocked(a)}, {x['id'] for x in a['readiness'] if x['status'] == 'blocked'})
 
     def test_regressions(self):
-        r = {x['name']: x['kind'] for x in p.regressions(snap())}
-        self.assertEqual(r, {'unit': 'regression', 'lint': 'recurring_failure'})
+        ci = [{'name': 'unit', 'status': 'pass', 'at': 1}, {'name': 'unit', 'status': 'fail', 'at': 2},
+              {'name': 'lint', 'status': 'fail', 'at': 1}, {'name': 'lint', 'status': 'fail', 'at': 2}, {'name': 'ok', 'status': 'pass', 'at': 1}]
+        self.assertEqual({x['name']: x['kind'] for x in p.regressions(ci)}, {'unit': 'regression', 'lint': 'recurring_failure'})
 
     def test_release_readiness(self):
-        r = p.release_readiness(snap())
-        self.assertFalse(r['ready']); self.assertIn('B: not done', r['reasons']); self.assertIn('ci unit: fail', r['reasons'])
-        ok = {'tasks': [{'id': 'A', 'state': 'done', 'github_state': 'merged'}], 'ci': [{'name': 'u', 'status': 'pass', 'at': 1}], 'release': {'required': ['A']}}
-        self.assertEqual(p.release_readiness(ok), {'ready': True, 'reasons': []})
-        self.assertFalse(p.release_readiness({'tasks': [], 'release': {}})['ready'])
+        a = analysis(); closed = [x['id'] for x in a['readiness'] if x['status'] == 'closed']
+        self.assertTrue(closed)
+        self.assertEqual(p.release_readiness(a, closed[:1], [{'name': 'u', 'status': 'pass', 'at': 1}]), {'ready': True, 'reasons': []})
+        self.assertFalse(p.release_readiness(a, closed[:1], [{'name': 'u', 'status': 'fail', 'at': 1}])['ready'])
+        self.assertFalse(p.release_readiness(a, ['NOPE'])['ready']); self.assertFalse(p.release_readiness(a, [])['ready'])
+        notclosed = next(x['id'] for x in a['readiness'] if x['status'] != 'closed')
+        self.assertIn(notclosed, p.release_readiness(a, [notclosed])['reasons'][0])
 
-    def test_next_missions_and_parallelism(self):
-        self.assertEqual([m['id'] for m in p.next_missions(snap())], ['B', 'D'])  # B unblocks C
-        self.assertEqual(p.parallel_opportunities(snap())['batches'][0], ['B', 'D', 'G'])
+    def test_parallel_serializes_scope_conflicts(self):
+        a = {'readiness': [{'id': 'A', 'status': 'ready', 'reasons': []}, {'id': 'B', 'status': 'ready', 'reasons': []}, {'id': 'C', 'status': 'blocked', 'reasons': []}],
+             'graph': {'explicit': [], 'scope_conflicts': [{'issues': ['A', 'B']}]}}
+        self.assertEqual(p.parallel_opportunities(a)['batches'], [['A'], ['B']])
+        a['graph']['scope_conflicts'] = []
+        self.assertEqual(p.parallel_opportunities(a)['batches'], [['A', 'B']])
 
-    def test_alert_dedup_and_read_only(self):
-        s = snap(); before = repr(s)
-        rep = p.health_report(s); self.assertEqual(repr(s), before); self.assertTrue(rep['read_only'])
+    def test_dedup_and_reappearance(self):
+        rep = p.health_report(analysis())
         with tempfile.TemporaryDirectory() as d:
             seen = Path(d) / 'seen'
-            first = p.new_alerts(rep['alerts'] + rep['alerts'][:1], seen)
-            self.assertEqual(len(first), len(rep['alerts'])); self.assertEqual(p.new_alerts(rep['alerts'], seen), [])
+            self.assertEqual(len(p.new_alerts(rep['alerts'] + rep['alerts'][:1], seen)), len(rep['alerts']))
+            self.assertEqual(p.new_alerts(rep['alerts'], seen), [])
             self.assertEqual(p.new_alerts([], seen), [])
-            self.assertEqual(len(p.new_alerts(rep['alerts'], seen)), len(rep['alerts']))  # cleared then reappeared
+            self.assertEqual(len(p.new_alerts(rep['alerts'], seen)), len(rep['alerts']))
+
+    def test_recommendations_are_proposals(self):
+        self.assertTrue(all(r['auto_apply'] is False for r in p.recommend(analysis())))
 
 
 if __name__ == '__main__': unittest.main()

@@ -10,10 +10,27 @@ import jarvis
 
 
 class PlatformTests(unittest.TestCase):
-    def test_e2e_all_stages_offline(self):
+    def test_e2e_all_stages_on_v05_contracts(self):
         r = e2e.run()
         self.assertTrue(r['ok'], r); self.assertEqual([s['stage'] for s in r['stages']], list(jarvis.STAGES))
         self.assertEqual((r['status'], r['mission_status']), ('OFFLINE_VALIDATED', 'complete'))
+        self.assertEqual([s['detail']['recovered'] for s in r['stages'] if s['stage'] == 'recovery'], [False])
+
+    def test_e2e_recovery_from_tampered_checkpoint(self):
+        r = e2e.run(tamper_checkpoint=True)
+        rec = next(s for s in r['stages'] if s['stage'] == 'recovery')
+        self.assertTrue(r['ok']); self.assertTrue(rec['detail']['recovered']); self.assertTrue(rec['detail']['detected'])
+
+    def test_e2e_negative_scenarios_stop_at_the_right_stage(self):
+        cases = {
+            'no authorization context': (dict(context={'authorizations': {}, 'workspaces': {}, 'claims': [], 'available_gates': []}), 'discovery'),
+            'missing required gate': (dict(drop_gate=True), 'validation'),
+            'conservation without operator authorization': (dict(operator_authorized=False), 'routing'),
+            'provider quota inside reserve': (dict(registry_mod=lambda r: [dict(x, quota=dict(x['quota'], used_percent=95)) if x['provider'] == 'copilot' else x for x in r]), 'readiness'),
+        }
+        for name, (kw, stage) in cases.items():
+            r = e2e.run(**kw)
+            self.assertFalse(r['ok'], name); self.assertEqual(r['failed_at'], stage, name); self.assertEqual(r['mission_status'], 'blocked', name)
 
     def test_events_reject_unknown_and_track_state(self):
         with tempfile.TemporaryDirectory() as d:

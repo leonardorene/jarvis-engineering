@@ -19,13 +19,15 @@ import efficiency
 import knowledge
 import proactive
 import providers
+import jarvis_intel
+from intel import adapters, pipeline
 from validate import ROOT
 
 EVENT_VERSION = '1.0'
 SUPPORTED_CONTRACTS = {'1.0'}
 EVENT_TYPES = ('mission.created', 'stage.completed', 'routing.decided', 'checkpoint.recorded', 'agent.state', 'mission.completed', 'mission.blocked')
 STAGES = ('discovery', 'context', 'readiness', 'planning', 'routing', 'delegation', 'checkpoint', 'recovery', 'validation', 'evidence', 'learning', 'recommendation')
-PAYLOAD = ('contracts', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis.py')
+PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'jarvis.py')
 
 
 def _now(): return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -181,9 +183,16 @@ def smoke():
         step('event+state', lambda: (emit(home, 'mission.created', 'm') and mission_state(home, 'm')['status'] == 'running'))
         step('efficiency budget', lambda: efficiency.plan_budget('low', 50)['admit'])
         step('knowledge retrieval', lambda: knowledge.retrieve([{'id': 'a', 'kind': 'fact', 'text': 'quota reserve', 'status': 'active'}], 'quota') != [])
-        step('proactive report', lambda: proactive.health_report({'tasks': [{'id': 'a', 'state': 'todo'}]})['read_only'])
+        step('intel+health on fixtures', lambda: proactive.health_report(pipeline.analyze(*_fixture_inputs()))['read_only'])
+        step('e2e harness', lambda: __import__('e2e').run()['ok'])
         step('install/upgrade/rollback', lambda: _smoke_install(Path(d) / 'target'))
         return {'ok': all(s['ok'] for s in steps), 'steps': steps}
+
+
+def _fixture_inputs():
+    import e2e
+    snap, ctx, recs = e2e.fixtures()
+    return snap, ctx, recs
 
 
 def _smoke_install(target):
@@ -192,13 +201,17 @@ def _smoke_install(target):
 
 
 def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    if argv[:1] == ['intel']:  # single v0.5 entry point, not reimplemented here
+        sys.argv = ['jarvis_intel', *argv[1:]]; jarvis_intel.main(); return 0
     p = argparse.ArgumentParser(prog='jarvis', description=__doc__)
     p.add_argument('--home')
     sub = p.add_subparsers(dest='cmd', required=True)
     sub.add_parser('doctor'); sub.add_parser('compat'); sub.add_parser('smoke'); sub.add_parser('routing-history')
     e = sub.add_parser('emit'); e.add_argument('type'); e.add_argument('mission'); e.add_argument('--data', default='{}')
     m = sub.add_parser('mission'); m.add_argument('mission')
-    h = sub.add_parser('health'); h.add_argument('snapshot')
+    h = sub.add_parser('health'); h.add_argument('analysis', help='JSON from `jarvis intel analyze`')
+    sub.add_parser('intel', help='v0.5 engineering intelligence (snapshot/analyze); remaining args go to jarvis_intel.py')
     r = sub.add_parser('route'); r.add_argument('registry'); r.add_argument('--complexity', default='low', choices=('low', 'medium', 'high')); r.add_argument('--mission')
     for n in ('install', 'upgrade'):
         i = sub.add_parser(n); i.add_argument('target'); i.add_argument('version')
@@ -211,7 +224,7 @@ def main(argv=None):
     elif a.cmd == 'emit': out = emit(home_dir(a.home), a.type, a.mission, json.loads(a.data))
     elif a.cmd == 'mission': out = mission_state(home_dir(a.home), a.mission)
     elif a.cmd == 'routing-history': out = routing_history(home_dir(a.home))
-    elif a.cmd == 'health': out = proactive.health_report(json.loads(Path(a.snapshot).read_text()))
+    elif a.cmd == 'health': out = proactive.health_report(adapters.load_json(a.analysis))
     elif a.cmd == 'route':
         recs = json.loads(Path(a.registry).read_text())
         out = providers.select(recs, a.complexity)

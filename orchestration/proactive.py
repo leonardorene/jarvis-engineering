@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""v0.8 Proactive Engineering: read-only analysis of a supplied engineering snapshot.
+"""v0.8 Proactive Engineering: read-only health report layered on the v0.5 analysis (`intel.pipeline.analyze`).
 
-The snapshot is plain JSON (exported from Linear/GitHub/specs by the operator or a read-only fetch). This module never calls
-those systems, never changes cards, and never touches external projects. Alert de-duplication state is a local file only.
+Readiness, dependency graph, reconciliation and prioritization are taken from v0.5, not recomputed. Added here: CI regression
+detection, release readiness, parallel opportunities, alert de-duplication and a recommendation summary. No Linear/GitHub calls,
+no card changes; the de-dup file is local.
 """
 import argparse
 import hashlib
@@ -11,91 +12,66 @@ from pathlib import Path
 
 from efficiency import parallelism_advice
 
-DONE = ('done',)
+
+def blocked(analysis):
+    return [{'id': r['id'], 'reasons': sorted(x['code'] for x in r['reasons'])} for r in analysis['readiness'] if r['status'] == 'blocked']
 
 
-def _tasks(s): return {t['id']: t for t in s['tasks']}
-
-
-def blocked_tasks(s):
-    by = _tasks(s)
-    out = []
-    for t in s['tasks']:
-        if t['state'] == 'done': continue
-        open_deps = [d for d in t.get('depends_on', []) if d not in by or by[d]['state'] != 'done']
-        if t['state'] == 'blocked' or t.get('blocked_by') or open_deps:
-            out.append({'id': t['id'], 'reasons': sorted(([f"blocked_by: {b}" for b in t.get('blocked_by', [])]) + [f'pending dependency {d}' for d in open_deps]) or ['state blocked']})
-    return out
-
-
-def pending_dependencies(s):
-    by = _tasks(s)
-    return sorted({(t['id'], d) for t in s['tasks'] if t['state'] != 'done' for d in t.get('depends_on', []) if d not in by or by[d]['state'] != 'done'})
-
-
-def divergences(s):
-    """Disagreements between Linear, GitHub and spec states for the same task."""
-    out = []
-    for t in s['tasks']:
-        lin, gh, sp = t.get('linear_state'), t.get('github_state'), t.get('spec_state')
-        if lin == 'done' and gh in ('open', 'draft'): out.append({'id': t['id'], 'kind': 'linear_done_github_unmerged'})
-        if gh == 'merged' and lin not in (None, 'done'): out.append({'id': t['id'], 'kind': 'github_merged_linear_not_done'})
-        if sp == 'implemented' and gh in (None, 'closed'): out.append({'id': t['id'], 'kind': 'spec_implemented_without_github'})
-        if lin == 'done' and sp == 'planned': out.append({'id': t['id'], 'kind': 'linear_done_spec_planned'})
-    return out
-
-
-def regressions(s, recurring_min=2):
-    """ci: [{'name','status','at'}] ordered by at. Regression = pass then fail; recurring = failed at least recurring_min times."""
+def regressions(ci, recurring_min=2):
+    """ci: [{'name','status','at'}]. Regression = pass then latest fail; recurring = failed >= recurring_min times, latest fail."""
     by, out = {}, []
-    for c in sorted(s.get('ci', []), key=lambda c: c['at']): by.setdefault(c['name'], []).append(c['status'])
+    for c in sorted(ci, key=lambda c: c['at']): by.setdefault(c['name'], []).append(c['status'])
     for name, st in sorted(by.items()):
         if len(st) >= 2 and st[-1] == 'fail' and 'pass' in st[:-1]: out.append({'name': name, 'kind': 'regression'})
         elif st.count('fail') >= recurring_min and st[-1] == 'fail': out.append({'name': name, 'kind': 'recurring_failure', 'failures': st.count('fail')})
     return out
 
 
-def release_readiness(s):
-    by, reasons = _tasks(s), []
-    rel = s.get('release', {})
-    for tid in rel.get('required', []):
-        t = by.get(tid)
-        if not t: reasons.append(f'{tid}: unknown task')
-        elif t['state'] != 'done': reasons.append(f'{tid}: not done')
-        elif t.get('github_state') not in ('merged', None): reasons.append(f'{tid}: change not merged')
-    latest = {}
-    for c in sorted(s.get('ci', []), key=lambda c: c['at']): latest[c['name']] = c['status']
+def release_readiness(analysis, required, ci=()):
+    """Ready only when every required issue is closed per v0.5 readiness and the latest result of each CI check passes."""
+    status = {r['id']: r['status'] for r in analysis['readiness']}
+    reasons = [f'{i}: unknown issue' if i not in status else f'{i}: {status[i]}' for i in required if status.get(i) != 'closed']
+    latest = {c['name']: c['status'] for c in sorted(ci, key=lambda c: c['at'])}
     reasons += [f'ci {n}: {v}' for n, v in sorted(latest.items()) if v != 'pass']
-    reasons += [f"blocked: {b['id']}" for b in blocked_tasks(s) if b['id'] in rel.get('required', [])]
-    if not rel.get('required'): reasons.append('no required tasks declared')
+    if not required: reasons.append('no required issues declared')
     return {'ready': not reasons, 'reasons': reasons}
 
 
-def parallel_opportunities(s):
-    open_tasks = [{'id': t['id'], 'depends_on': [d for d in t.get('depends_on', []) if _tasks(s).get(d, {}).get('state') != 'done'], 'files': t.get('files', [])}
-                  for t in s['tasks'] if t['state'] in ('todo', 'in_progress')]
-    return parallelism_advice(open_tasks)
+def parallel_opportunities(analysis):
+    """Ready issues batched by explicit dependencies; v0.5 scope conflicts force serialization."""
+    ready = {r['id'] for r in analysis['readiness'] if r['status'] == 'ready'}
+    deps = {}
+    for e in analysis['graph']['explicit']: deps.setdefault(e['from'], []).append(e['depends_on'])
+    clash = {i: [] for i in ready}
+    for c in analysis['graph']['scope_conflicts']:
+        a, b = c['issues']
+        if a in ready and b in ready:
+            key = f'conflict:{min(a, b)}:{max(a, b)}'; clash[a].append(key); clash[b].append(key)
+    return parallelism_advice([{'id': i, 'depends_on': [d for d in deps.get(i, []) if d in ready], 'files': clash[i]} for i in sorted(ready)])
 
 
-def next_missions(s, limit=3):
-    """Unblocked todo tasks ranked by priority (1 = highest), then by how many tasks they unblock, then id."""
-    blocked = {b['id'] for b in blocked_tasks(s)}
-    unblocks = {}
-    for t in s['tasks']:
-        for d in t.get('depends_on', []): unblocks[d] = unblocks.get(d, 0) + 1
-    ready = [t for t in s['tasks'] if t['state'] == 'todo' and t['id'] not in blocked]
-    ranked = sorted(ready, key=lambda t: (t.get('priority', 4), -unblocks.get(t['id'], 0), t['id']))
-    return [{'id': t['id'], 'priority': t.get('priority', 4), 'unblocks': unblocks.get(t['id'], 0)} for t in ranked[:limit]]
+def recommend(analysis):
+    reasons = {}
+    for r in analysis['readiness']:
+        if r['status'] in ('blocked', 'needs_refinement'):
+            for x in r['reasons']: reasons[x['code']] = reasons.get(x['code'], 0) + 1
+    out = [{'action': f'resolve `{c}` ({n} issues)', 'basis': 'v0.5 readiness', 'auto_apply': False}
+           for c, n in sorted(reasons.items(), key=lambda kv: (-kv[1], kv[0]))]
+    if reasons and not analysis['prioritization']['ranking']:
+        out.append({'action': 'no issue is ready: supply authorization/workspace/claims context or refine specs', 'basis': 'empty ranking', 'auto_apply': False})
+    return out
 
 
-def health_report(s):
-    alerts = ([{'kind': 'blocked', 'subject': b['id'], 'detail': b['reasons']} for b in blocked_tasks(s)]
-              + [{'kind': 'divergence:' + d['kind'], 'subject': d['id'], 'detail': []} for d in divergences(s)]
-              + [{'kind': r['kind'], 'subject': r['name'], 'detail': []} for r in regressions(s)])
-    rel = release_readiness(s)
-    return {'alerts': alerts, 'release': rel, 'next_missions': next_missions(s), 'parallel': parallel_opportunities(s),
-            'counts': {st: sum(1 for t in s['tasks'] if t['state'] == st) for st in sorted({t['state'] for t in s['tasks']})},
-            'read_only': True}
+def health_report(analysis, ci=(), release_required=()):
+    alerts = ([{'kind': 'blocked', 'subject': b['id'], 'detail': b['reasons']} for b in blocked(analysis)]
+              + [{'kind': 'divergence:' + f['kind'], 'subject': f.get('issue') or f.get('pr') or '?', 'detail': [f['severity']]} for f in analysis['reconciliation']['findings']]
+              + [{'kind': r['kind'], 'subject': r['name'], 'detail': []} for r in regressions(ci)]
+              + [{'kind': 'dependency_cycle', 'subject': ','.join(c), 'detail': []} for c in analysis['graph']['cycles']])
+    return {'alerts': alerts, 'counts': analysis['counts'], 'reconciliation_counts': analysis['reconciliation']['counts'],
+            'release': release_readiness(analysis, release_required, ci),
+            'next_missions': [{'id': r['id'], 'rank': r['rank']} for r in analysis['prioritization']['ranking'][:3]],
+            'parallel': parallel_opportunities(analysis), 'unconfirmed_dependency_hypotheses': len(analysis['graph']['hypotheses']),
+            'recommendations': recommend(analysis), 'read_only': True}
 
 
 def fingerprint(alert):
@@ -104,8 +80,8 @@ def fingerprint(alert):
 
 
 def new_alerts(alerts, seen_path):
-    """Return only alerts not reported before. The seen file is rewritten to the current set, so an alert that
-    cleared and later reappears (or whose detail changed) is reported again."""
+    """Only alerts not reported before. The seen file is rewritten to the current set, so a cleared alert that reappears
+    (or whose detail changed) is reported again."""
     p = Path(seen_path)
     seen = set(p.read_text().split()) if p.exists() else set()
     fresh, current = [], set()
@@ -119,9 +95,10 @@ def new_alerts(alerts, seen_path):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('snapshot'); ap.add_argument('--seen', help='local file used to suppress duplicate alerts')
+    ap.add_argument('analysis', help='JSON produced by `jarvis_intel.py analyze`')
+    ap.add_argument('--ci'); ap.add_argument('--release-required', action='append', default=[]); ap.add_argument('--seen')
     a = ap.parse_args()
-    rep = health_report(json.loads(Path(a.snapshot).read_text()))
+    rep = health_report(json.loads(Path(a.analysis).read_text()), json.loads(Path(a.ci).read_text()) if a.ci else (), a.release_required)
     if a.seen: rep['alerts'] = new_alerts(rep['alerts'], a.seen)
     print(json.dumps(rep, indent=2))
 
