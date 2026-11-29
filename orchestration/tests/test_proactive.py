@@ -28,13 +28,20 @@ class ProactiveTests(unittest.TestCase):
         self.assertEqual({x['name']: x['kind'] for x in p.regressions(ci)}, {'unit': 'regression', 'lint': 'recurring_failure'})
 
     def test_release_readiness(self):
-        a = analysis(); closed = [x['id'] for x in a['readiness'] if x['status'] == 'closed']
-        self.assertTrue(closed)
-        self.assertEqual(p.release_readiness(a, closed[:1], [{'name': 'u', 'status': 'pass', 'at': 1}]), {'ready': True, 'reasons': []})
-        self.assertFalse(p.release_readiness(a, closed[:1], [{'name': 'u', 'status': 'fail', 'at': 1}])['ready'])
-        self.assertFalse(p.release_readiness(a, ['NOPE'])['ready']); self.assertFalse(p.release_readiness(a, [])['ready'])
+        a = analysis(); i = next(x['id'] for x in a['readiness'] if x['status'] == 'closed')
+        ci = [{'name': 'u', 'status': 'pass', 'at': 1}]
+        ev = {i: {'merged': True, 'profile': 'service_logic', 'gates': {'unit': 'pass'}}}
+        self.assertEqual(p.release_readiness(a, [i], ci, ev), {'ready': True, 'reasons': []})
+        bad = lambda **k: p.release_readiness(a, [i], k.get('ci', ci), k.get('ev', ev))
+        self.assertIn('no CI results', bad(ci=[])['reasons'])
+        self.assertFalse(bad(ci=[{'name': 'u', 'status': 'fail', 'at': 1}])['ready'])
+        self.assertIn(f'{i}: merge not evidenced', p.release_readiness(a, [i], ci)['reasons'])
+        self.assertIn(f'{i}: quality profile not declared', p.release_readiness(a, [i], ci, {i: {'merged': True}})['reasons'])
+        self.assertIn(f'{i}: gate unit not passed', bad(ev={i: {'merged': True, 'profile': 'service_logic', 'gates': {}}})['reasons'])
+        self.assertIn(f'{i}: gate independent_review not passed', bad(ev={i: {'merged': True, 'profile': 'high_risk', 'gates': {'unit': 'pass', 'integration': 'pass', 'e2e': 'pass'}}})['reasons'])
+        self.assertFalse(p.release_readiness(a, ['NOPE'], ci)['ready']); self.assertFalse(p.release_readiness(a, [], ci)['ready'])
         notclosed = next(x['id'] for x in a['readiness'] if x['status'] != 'closed')
-        self.assertIn(notclosed, p.release_readiness(a, [notclosed])['reasons'][0])
+        self.assertIn(notclosed, p.release_readiness(a, [notclosed], ci)['reasons'][0])
 
     def test_parallel_serializes_scope_conflicts(self):
         a = {'readiness': [{'id': 'A', 'status': 'ready', 'reasons': []}, {'id': 'B', 'status': 'ready', 'reasons': []}, {'id': 'C', 'status': 'blocked', 'reasons': []}],

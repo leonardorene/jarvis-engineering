@@ -41,3 +41,10 @@ Generated from the real v0.5 analysis output (Sinali backlog + four repos, read-
 
 ## Operational limitation (Traycer)
 The `create` and `edit` tools began refusing every write ("already authorized … second time") partway through the session, as in the v0.5 session. With explicit operator authorization, files in the integration worktree were written through Bash.
+
+## Follow-up hardening (post independent confirmation of b8c50d7)
+- `jarvis route` validates every provider record (`providers.check_record`); any invalid record, empty or non-list registry blocks admission (`invalid_registry`, exit 1, no event emitted).
+- `release_readiness` needs affirmative evidence per required issue (closed, `merged: true`, declared quality profile with every gate `pass`) and a non-empty CI history; empty CI or missing evidence is never success.
+- Event log: `fcntl.flock` around sequence generation + append (POSIX only); tested with 6 concurrent processes.
+- Smoke runs the E2E harness from the installed payload (install, upgrade, rollback) and requires it to import from the installed tree.
+- **Dependency on PR #6**: the Memory Core concurrency fix is developed in another session (PR #6). This branch neither includes nor duplicates it; the Memory Core lock-timeout flake stays open here until #6 is integrated.

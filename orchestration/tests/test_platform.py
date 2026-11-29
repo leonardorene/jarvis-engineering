@@ -1,4 +1,6 @@
 import json
+import multiprocessing
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -7,6 +9,10 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import e2e
 import jarvis
+
+
+def _emit10(h):
+    for _ in range(10): jarvis.emit(h, 'agent.state', 'm')
 
 
 class PlatformTests(unittest.TestCase):
@@ -78,6 +84,26 @@ class PlatformTests(unittest.TestCase):
             with self.assertRaises(FileNotFoundError): jarvis.install(t, '2', src=src)
             self.assertEqual(jarvis.verify_install(t), {'ok': True, 'version': '1'})
             self.assertFalse((t / 'versions' / '2').exists())
+
+    def test_route_blocks_invalid_registry(self):
+        recs = json.loads((jarvis.ROOT / 'examples/providers-2026-11-29.json').read_text())
+        self.assertNotEqual(jarvis.route(recs, 'low')['decision'], 'invalid_registry')
+        broken = json.loads(json.dumps(recs)); broken[0]['quota']['state'] = 'available'; broken[0]['quota']['source_ref'] = None
+        for bad in (broken, [], {}, [*recs, 'x'], [*recs, {'provider': 'x'}]):
+            out = jarvis.route(bad, 'low')
+            self.assertEqual((out['decision'], out['candidate']), ('invalid_registry', None)); self.assertTrue(out['errors'])
+
+    def test_events_concurrent_writers_get_unique_sequence(self):
+        with tempfile.TemporaryDirectory() as h:
+            ps = [multiprocessing.Process(target=_emit10, args=(h,)) for _ in range(6)]
+            [x.start() for x in ps]; [x.join() for x in ps]
+            seqs = [json.loads(l)['seq'] for l in (Path(h) / 'events.jsonl').read_text().splitlines()]
+            self.assertEqual(sorted(seqs), list(range(1, 61)))
+
+    def test_installed_e2e_detects_broken_payload(self):
+        with tempfile.TemporaryDirectory() as t:
+            jarvis.install(t, '1'); self.assertTrue(jarvis._installed_e2e(t))
+            shutil.rmtree(Path(t) / 'versions/1/examples'); self.assertFalse(jarvis._installed_e2e(t))
 
     def test_smoke(self):
         self.assertTrue(jarvis.smoke()['ok'])

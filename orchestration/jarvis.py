@@ -5,6 +5,8 @@ Python stdlib and local files only. No daemon, no orchestrator, no network. Stat
 Install targets are always explicit; nothing is activated globally.
 """
 import argparse
+import fcntl
+import subprocess
 import hashlib
 import json
 import os
@@ -44,9 +46,11 @@ def emit(home, etype, mission_id, data=None, now=None):
     if etype not in EVENT_TYPES: raise ValueError(f'unknown event type {etype}')
     if etype == 'stage.completed' and (data or {}).get('stage') not in STAGES: raise ValueError('unknown stage')
     path = Path(home) / 'events.jsonl'
-    seq = len(path.read_text().splitlines()) + 1 if path.exists() else 1
-    ev = {'v': EVENT_VERSION, 'seq': seq, 'at': now or _now(), 'type': etype, 'mission': mission_id, 'data': data or {}}
-    with path.open('a') as f: f.write(json.dumps(ev, sort_keys=True) + '\n')
+    with (Path(home) / 'events.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # seq read + append must be atomic across processes; ponytail: POSIX only
+        seq = len(path.read_text().splitlines()) + 1 if path.exists() else 1
+        ev = {'v': EVENT_VERSION, 'seq': seq, 'at': now or _now(), 'type': etype, 'mission': mission_id, 'data': data or {}}
+        with path.open('a') as f: f.write(json.dumps(ev, sort_keys=True) + '\n'); f.flush(); os.fsync(f.fileno())
     return ev
 
 
@@ -195,9 +199,25 @@ def _fixture_inputs():
     return snap, ctx, recs
 
 
+def _installed_e2e(target):
+    """Run the harness from the installed payload (not the source tree) and require it to import from there."""
+    d = Path(target) / 'versions' / _read_state(target)['current']
+    code = f"import sys;sys.path.insert(0,{str(d)!r});import e2e;sys.exit(0 if e2e.run()['ok'] and e2e.__file__.startswith({str(d)!r}) else 1)"
+    return subprocess.run([sys.executable, '-c', code], cwd=d, capture_output=True, env={'PATH': os.environ.get('PATH', '')}).returncode == 0
+
+
 def _smoke_install(target):
-    install(target, '0.0.1'); install(target, '0.0.2')
-    return verify_install(target)['ok'] and rollback(target)['current'] == '0.0.1'
+    install(target, '0.0.1'); ok = _installed_e2e(target)
+    install(target, '0.0.2'); ok = ok and verify_install(target)['ok'] and _installed_e2e(target)
+    return ok and rollback(target)['current'] == '0.0.1' and verify_install(target)['ok'] and _installed_e2e(target)
+
+
+def route(recs, complexity):
+    """Admission gate: every record must pass the provider contract before selection; any invalid record blocks."""
+    if not isinstance(recs, list) or not recs: return {'decision': 'invalid_registry', 'mode': None, 'candidate': None, 'errors': ['registry must be a non-empty list']}
+    errors = [f'{r.get("provider", i) if isinstance(r, dict) else i}: {e}' for i, r in enumerate(recs) for e in (providers.check_record(r) if isinstance(r, dict) else ['record is not an object'])]
+    if errors: return {'decision': 'invalid_registry', 'mode': None, 'candidate': None, 'errors': errors}
+    return providers.select(recs, complexity)
 
 
 def main(argv=None):
@@ -226,8 +246,8 @@ def main(argv=None):
     elif a.cmd == 'routing-history': out = routing_history(home_dir(a.home))
     elif a.cmd == 'health': out = proactive.health_report(adapters.load_json(a.analysis))
     elif a.cmd == 'route':
-        recs = json.loads(Path(a.registry).read_text())
-        out = providers.select(recs, a.complexity)
+        out = route(json.loads(Path(a.registry).read_text()), a.complexity)
+        if out['decision'] == 'invalid_registry': print(json.dumps(out, indent=2)); return 1
         if a.mission: emit(home_dir(a.home), 'routing.decided', a.mission, {'decision': out['decision'], 'mode': out['mode'], 'candidate': out['candidate']})
     elif a.cmd in ('install', 'upgrade'): out = install(a.target, a.version)
     elif a.cmd == 'rollback': out = rollback(a.target)

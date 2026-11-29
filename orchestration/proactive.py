@@ -11,6 +11,7 @@ import json
 from pathlib import Path
 
 from efficiency import parallelism_advice
+from validate import ROOT
 
 
 def blocked(analysis):
@@ -27,11 +28,22 @@ def regressions(ci, recurring_min=2):
     return out
 
 
-def release_readiness(analysis, required, ci=()):
-    """Ready only when every required issue is closed per v0.5 readiness and the latest result of each CI check passes."""
+def release_readiness(analysis, required, ci=(), evidence=None):
+    """Ready only with affirmative evidence: each required issue closed per v0.5, merged, and every gate of its quality profile passed;
+    plus a non-empty CI history whose latest result per check passes. Missing evidence is never success.
+    evidence = {issue: {'merged': True, 'profile': <quality-policy profile>, 'gates': {gate: 'pass'}}}"""
     status = {r['id']: r['status'] for r in analysis['readiness']}
-    reasons = [f'{i}: unknown issue' if i not in status else f'{i}: {status[i]}' for i in required if status.get(i) != 'closed']
+    profiles = json.loads((ROOT / 'contracts/quality-policy.json').read_text())['profiles']
+    evidence = evidence or {}
+    reasons = []
+    for i in required:
+        if status.get(i) != 'closed': reasons.append(f'{i}: unknown issue' if i not in status else f'{i}: {status[i]}'); continue
+        ev = evidence.get(i) or {}
+        if ev.get('merged') is not True: reasons.append(f'{i}: merge not evidenced')
+        if ev.get('profile') not in profiles: reasons.append(f'{i}: quality profile not declared'); continue
+        reasons += [f'{i}: gate {g} not passed' for g in profiles[ev['profile']] if (ev.get('gates') or {}).get(g) != 'pass']
     latest = {c['name']: c['status'] for c in sorted(ci, key=lambda c: c['at'])}
+    if not latest: reasons.append('no CI results')
     reasons += [f'ci {n}: {v}' for n, v in sorted(latest.items()) if v != 'pass']
     if not required: reasons.append('no required issues declared')
     return {'ready': not reasons, 'reasons': reasons}
@@ -62,13 +74,13 @@ def recommend(analysis):
     return out
 
 
-def health_report(analysis, ci=(), release_required=()):
+def health_report(analysis, ci=(), release_required=(), evidence=None):
     alerts = ([{'kind': 'blocked', 'subject': b['id'], 'detail': b['reasons']} for b in blocked(analysis)]
               + [{'kind': 'divergence:' + f['kind'], 'subject': f.get('issue') or f.get('pr') or '?', 'detail': [f['severity']]} for f in analysis['reconciliation']['findings']]
               + [{'kind': r['kind'], 'subject': r['name'], 'detail': []} for r in regressions(ci)]
               + [{'kind': 'dependency_cycle', 'subject': ','.join(c), 'detail': []} for c in analysis['graph']['cycles']])
     return {'alerts': alerts, 'counts': analysis['counts'], 'reconciliation_counts': analysis['reconciliation']['counts'],
-            'release': release_readiness(analysis, release_required, ci),
+            'release': release_readiness(analysis, release_required, ci, evidence),
             'next_missions': [{'id': r['id'], 'rank': r['rank']} for r in analysis['prioritization']['ranking'][:3]],
             'parallel': parallel_opportunities(analysis), 'unconfirmed_dependency_hypotheses': len(analysis['graph']['hypotheses']),
             'recommendations': recommend(analysis), 'read_only': True}
