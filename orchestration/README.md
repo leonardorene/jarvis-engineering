@@ -60,3 +60,7 @@ No orchestrator, daemon or service is added. In a new session the coordinator: (
 - **Fallback attempts:** `max_attempts` in a fallback record must equal `cost-policy.json`'s value (3).
 - **Economic modes** (`economy`, `standard`, `high_risk`) and `checkpoint_triggers` are declared in `cost-policy.json` as coordinator guidance. They are not validated and nothing is activated.
 - **Rollback (installer, v0.2.1 PR):** backups created before v0.2.1 lack `installed_sha256`; rollback now accepts them when the target matches what this installer would write, and still refuses concurrent edits.
+
+## v0.4/v0.6 increments (separate branch)
+
+Resilience, provider-state and economy helpers live on `codex/jarvis-v0.4-resilience`, not in the v0.3.0 candidate. See `V04-V06-INCREMENTS.md`.

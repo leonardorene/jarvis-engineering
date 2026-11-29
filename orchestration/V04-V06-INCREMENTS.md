@@ -1,0 +1,30 @@
+# Jarvis v0.4/v0.6 capability increments (branch `codex/jarvis-v0.4-resilience`)
+
+Status: **offline-validated helpers only**. Branched from the v0.3.0 release candidate (`codex/jarvis-v0.3-contracts`, PR #2); nothing here is merged, released or globally activated. No new orchestrator, daemon, database or paid infrastructure: stdlib Python, existing contracts, Memory CLI, Git worktrees and native Traycer commands. Incremental cost stays R$ 0 with an operational reserve.
+
+| Increment | Delivered | Entry point | Test |
+| --- | --- | --- | --- |
+| 1. Resilience | hash-chained incremental checkpoints; worktree isolation check; ownership conflict check (same role, scope or worktree, different agent); orphan recovery plan | `resilience.py` | `tests/test_resilience.py` |
+| 2. Provider intelligence | `provider` contract with origin per fact (`telemetry_fresh`, `telemetry_cached`, `operator_observed`, `unknown`); modes normal / degraded / conservation / suspended; deterministic selection; 20% reserve; `auto_enabled: false` is never auto-routed | `providers.py`, `contracts/provider*.json`, `examples/providers-2026-11-29.json` | `tests/test_providers.py` |
+| 3. Economy | bootstrap budget by complexity; progressive search stages; lowest sufficient model; tokens/time per accepted delivery, `null` when unmeasured | `economy.py`, `contracts/economy-policy.json` | `tests/test_economy.py` |
+
+## Rules that matter
+- **Roles are signals, not locks.** `ownership_conflicts` is advisory; it cannot stop a running agent from writing.
+- **Orphan recovery never validates a transfer.** If the holder is unavailable and still holds its role, `recovery_plan` returns `blocked` or `proceed_isolated` with `previous_role_released: false` and `transfer_contract_valid: false`. `proceed_isolated` requires a verified successor worktree (own git dir and branch, clean, containing the checkpoint commit, not overlapping the old path). Old-owner output is reconciled only after review.
+- **Checkpoint integrity** proves the chain and the latest file hashes have not changed since the checkpoint. It does not prove an agent stopped writing.
+- **Operator observations are not telemetry.** Conservation mode admits only with per-task operator authorization (`--operator-authorized`). Stale telemetry downgrades to cached and is not accepted automatically.
+- **Mode logic** (from `contracts/provider-policy.json`): normal = 2+ providers eligible on fresh telemetry; degraded = 1; conservation = none, but some usable on operator observation; suspended = operator flag or nothing usable.
+
+## Not demonstrated
+Live use of any of this with real agents, a real orphaned-holder case, `agent stop`, cross-provider fallback, and token/cost telemetry (Traycer reports percentages only; Copilot reports nothing). Antigravity stays `auto_enabled: false` until Google and Traycer answer.
+
+## Usage
+```
+python3 orchestration/resilience.py append chain.jsonl --task ID --root DIR --git-head SHA file...
+python3 orchestration/resilience.py verify chain.jsonl --root DIR
+python3 orchestration/resilience.py isolation WORKTREE --base SHA --old OLD_PATH
+python3 orchestration/providers.py registry.json --complexity low [--operator-authorized] [--suspend]
+python3 orchestration/economy.py context low
+python3 orchestration/economy.py report execution.json:metrics.json
+python3 orchestration/validate.py provider record.json
+```

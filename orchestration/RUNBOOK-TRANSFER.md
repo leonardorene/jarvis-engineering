@@ -32,3 +32,5 @@ Old worktree, transcript, artifacts and evidence are never deleted. Unobserved m
 
 ## Acceptance for a future live drill
 PASS needs all of: old executor verified inactive, old role absence, new claim verified, new agent resumes from the checkpoint and passes the deterministic test, independent coordinator verification, and `handoff --transfer` exit 0. Anything else is FAIL or BLOCKED. Record with Traycer version, provider/model, timestamps, commands and record hashes.
+
+Helpers (separate branch, offline-validated only): `resilience.py` for checkpoint chains, worktree isolation and recovery decisions; see `V04-V06-INCREMENTS.md`.
