@@ -1,4 +1,5 @@
 import copy
+import json
 import sys
 from pathlib import Path
 import unittest
@@ -24,6 +25,14 @@ def record():
 
 
 class ContractsTests(unittest.TestCase):
+    def test_routing_policy_has_all_factors_without_pinned_models(self):
+        policy=json.loads((Path(__file__).resolve().parents[1]/'contracts/routing-policy.json').read_text())
+        self.assertEqual(policy['version'],'1.0')
+        self.assertEqual(set(policy['factors']),{'complexity','task_nature','required_capabilities',
+            'availability','usage_limits','existing_context','historical_quality','independent_review'})
+        self.assertEqual(policy['model_ids'],'resolve_from_current_traycer_catalog')
+        self.assertEqual(policy['dispatch'],'traycer_native_only')
+
     def test_valid_handoff(self):
         self.assertEqual(validate('execution',record()),[])
 

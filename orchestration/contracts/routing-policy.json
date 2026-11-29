@@ -1,0 +1,29 @@
+{
+  "version": "1.0",
+  "authority": "Traycer native agent selection and provider state",
+  "factors": [
+    "complexity",
+    "task_nature",
+    "required_capabilities",
+    "availability",
+    "usage_limits",
+    "existing_context",
+    "historical_quality",
+    "independent_review"
+  ],
+  "hard_gates": [
+    "required_capabilities_supported",
+    "provider_available_now",
+    "usage_limit_allows_turn",
+    "workspace_and_permission_authorized"
+  ],
+  "tie_breakers": [
+    "reuse_suitable_existing_context",
+    "measured_comparable_quality_if_available",
+    "fewer_delegations_under_concurrent_quota"
+  ],
+  "unknown_historical_quality": "do_not_score",
+  "model_ids": "resolve_from_current_traycer_catalog",
+  "independent_review": "separate_executor_when_required_by_risk_or_acceptance",
+  "dispatch": "traycer_native_only"
+}
