@@ -1,0 +1,15 @@
+{
+  "version": "1.0",
+  "initial": "planning",
+  "terminal": ["complete"],
+  "transitions": {
+    "planning": ["implementing", "blocked", "handoff"],
+    "implementing": ["reviewing", "validating", "blocked", "handoff"],
+    "reviewing": ["correcting", "validating", "blocked", "handoff"],
+    "correcting": ["reviewing", "validating", "blocked", "handoff"],
+    "validating": ["correcting", "reviewing", "complete", "blocked", "handoff"],
+    "blocked": ["planning", "implementing", "validating", "handoff"],
+    "handoff": ["planning", "implementing", "reviewing", "validating", "blocked", "complete"],
+    "complete": []
+  }
+}

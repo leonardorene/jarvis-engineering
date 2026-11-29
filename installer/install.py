@@ -10,7 +10,7 @@ import shlex
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = '0.2.0'
+VERSION = '0.2.1'
 EVENTS = ('SessionStart', 'Stop', 'SessionEnd')
 
 def digest(path):
@@ -34,7 +34,29 @@ def update_config(path, provider, script):
     for event, entry in desired(provider,script).items():
         current = hooks.get(event,[])
         if not isinstance(current,list): raise ValueError(f'invalid {event}: {path}')
-        hooks[event] = [e for e in current if not (isinstance(e,dict) and owned(e))] + [entry]
+        replacement = entry
+        updated = []
+        found = False
+        for existing in current:
+            if not isinstance(existing,dict) or not owned(existing) or found:
+                updated.append(existing)
+                continue
+            # Keep the provider's event metadata and any unrelated commands.
+            replacement = dict(existing)
+            commands = []
+            for command in existing['hooks']:
+                if isinstance(command,dict) and 'jarvis_memory.py' in command.get('command',''):
+                    changed = dict(command)
+                    changed['command'] = entry['hooks'][0]['command']
+                    if event != 'SessionStart': changed.setdefault('timeout',2)
+                    commands.append(changed)
+                else:
+                    commands.append(command)
+            replacement['hooks'] = commands
+            updated.append(replacement)
+            found = True
+        if not found: updated.append(entry)
+        hooks[event] = updated
     return data
 
 def atomic_bytes(path, content, mode=0o600):
@@ -92,7 +114,9 @@ def main():
         manifest['files'].append(record)
     atomic_bytes(backup/'manifest.json',json.dumps(manifest).encode())
     try:
-        for path,content,record in zip(targets,updates,manifest['files']): atomic_bytes(path,content,record['mode'])
+        for path,content,record in zip(targets,updates,manifest['files']):
+            if not path.exists() or path.read_bytes()!=content:
+                atomic_bytes(path,content,record['mode'])
         if digest(script)!=digest(source): raise ValueError('installed core integrity failure')
         for path,provider in zip(targets[1:],('codex','claude')): json.loads(path.read_text())
     except Exception:
