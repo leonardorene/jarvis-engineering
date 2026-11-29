@@ -195,6 +195,106 @@ class JarvisMemoryTests(unittest.TestCase):
             result = jm.handle_auto_event(event, "stop", "codex", vault=self.vault, state_dir=state)
         self.assertEqual((result["status"], result["pending"]), ("deferred", 1))
 
+    def _queue(self, state, session, n):
+        for i in range(n):
+            jm.queue_memory(session, "Sinali", {"kind": "learning", "title": f"{session} item {i}",
+                            "body": f"Body {session} {i}.", "source": "t", "status": "confirmed"}, state)
+
+    def test_global_and_session_flush_race_preserves_dedups_and_counts(self):
+        state = Path(self.temp.name) / "state"
+        for s in ("a", "b", "c"):
+            self._queue(state, s, 3)
+        def slow(*args, **kwargs):
+            time.sleep(0.01)
+            return jm.write_memory(*args, **kwargs)
+        calls = [lambda: jm.flush_pending(vault=self.vault, state_dir=state, writer=slow, max_items=100)] * 2 + \
+                [lambda s=s: jm.flush_pending(s, self.vault, state, slow) for s in ("a", "b", "c")]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+            results = [f.result() for f in [pool.submit(c) for c in calls]]
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text()
+        self.assertEqual(text.count("jarvis-id:"), 9)
+        self.assertEqual(sum(r["written"] for r in results), 9)
+        self.assertEqual(sum(r["duplicates"] for r in results), 0)
+        self.assertEqual(list((state / "pending").glob("*.json")), [])
+
+    def test_global_flush_defers_items_of_a_session_whose_lock_is_held(self):
+        state = Path(self.temp.name) / "state"
+        self._queue(state, "a", 1)
+        self._queue(state, "b", 1)
+        key = jm.hashlib.sha256(b"a").hexdigest()[:24]
+        with (state / f"queue-{key}.lock").open("a") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            counts = jm.flush_pending(vault=self.vault, state_dir=state)
+        self.assertEqual((counts["written"], counts["pending"], counts["failed"]), (1, 1, 0))
+        self.assertEqual(jm.flush_pending(vault=self.vault, state_dir=state)["written"], 1)
+
+    def test_directory_fsync_failure_keeps_the_item_pending_until_confirmed(self):
+        state = Path(self.temp.name) / "state"
+        self._queue(state, "a", 1)
+        real, dir_calls = os.fsync, []
+        def flaky(fd):
+            if os.path.isdir(f"/proc/self/fd/{fd}") or jm.os.fstat(fd).st_mode & 0o170000 == 0o040000:
+                dir_calls.append(fd)
+                if len(dir_calls) == 1:
+                    raise OSError("simulated directory fsync failure")
+            return real(fd)
+        with patch.object(jm.os, "fsync", flaky):
+            first = jm.flush_pending(vault=self.vault, state_dir=state)
+            self.assertEqual((first["written"], first["failed"], first["pending"]), (0, 1, 1))
+            second = jm.flush_pending(vault=self.vault, state_dir=state)
+        # entry is already visible in the log, so the retry takes the duplicate path and must still fsync the directory
+        self.assertEqual((second["duplicates"], second["pending"]), (1, 0))
+        self.assertEqual(len(dir_calls), 2)
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text()
+        self.assertEqual(text.count("jarvis-id:"), 1)
+
+    def test_failure_between_replace_and_return_keeps_pending(self):
+        state = Path(self.temp.name) / "state"
+        self._queue(state, "a", 1)
+        real = os.replace
+        def boom(src, dst):
+            real(src, dst)
+            raise OSError("simulated crash right after replace")
+        with patch.object(jm.os, "replace", boom):
+            self.assertEqual(jm.flush_pending(vault=self.vault, state_dir=state)["pending"], 1)
+        counts = jm.flush_pending(vault=self.vault, state_dir=state)
+        self.assertEqual((counts["duplicates"], counts["pending"]), (1, 0))
+
+    def test_real_processes_global_and_session_flush_race(self):
+        state = Path(self.temp.name) / "state"
+        for s in ("a", "b", "c", "d"):
+            self._queue(state, s, 4)
+        code = ("import sys,json,jarvis_memory as jm;from pathlib import Path;"
+                "s=sys.argv[1] or None;print(json.dumps(jm.flush_pending(s,Path(sys.argv[2]),Path(sys.argv[3]),max_items=100)))")
+        env = dict(os.environ, PYTHONPATH=str(SCRIPT.parent))
+        procs = [subprocess.Popen([sys.executable, "-c", code, s, str(self.vault), str(state)],
+                                  stdout=subprocess.PIPE, text=True, env=env)
+                 for s in ["", "", "a", "b", "c", "d"]]
+        results = [json.loads(p.communicate()[0]) for p in procs]
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text()
+        self.assertEqual(text.count("jarvis-id:"), 16)
+        self.assertEqual(sum(r["written"] for r in results), 16)
+        self.assertEqual(sum(r["duplicates"] for r in results), 0)
+        self.assertEqual(list((state / "pending").glob("*.json")), [])
+
+    def test_cli_write_queue_on_timeout_is_opt_in_and_never_claims_written(self):
+        state = Path(self.temp.name) / "state"
+        payload = json.dumps({"kind": "learning", "title": "Held", "body": "Body held.", "source": "t"})
+        env = dict(os.environ, JARVIS_VAULT=str(self.vault), JARVIS_STATE_DIR=str(state))
+        log_lock = self.vault / "Projects" / "Sinali" / "Knowledge Log.md.lock"
+        with log_lock.open("a") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            run = lambda *a: subprocess.run([sys.executable, str(SCRIPT), "write", "--project", "Sinali", *a],
+                                            input=payload, text=True, capture_output=True, env=env)
+            plain, deferred = run(), run("--queue-on-timeout")
+        self.assertEqual(plain.returncode, 2)
+        self.assertEqual(len(list((state / "pending").glob("*.json"))), 1)  # only the opt-in call queued
+        self.assertEqual(deferred.returncode, 3)
+        self.assertEqual(json.loads(deferred.stdout), {"written": False, "queued": True})
+        counts = jm.flush_pending(vault=self.vault, state_dir=state)
+        self.assertEqual(counts["written"], 1)
+        self.assertIn("Held", (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text())
+
     def test_session_end_retries_a_checkpoint_left_by_writer_failure(self):
         state = Path(self.temp.name) / "state"
         event = self._event(message=self._marker())
