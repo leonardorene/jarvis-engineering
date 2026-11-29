@@ -48,3 +48,9 @@ The `create` and `edit` tools began refusing every write ("already authorized â€
 - Event log: `fcntl.flock` around sequence generation + append (POSIX only); tested with 6 concurrent processes.
 - Smoke runs the E2E harness from the installed payload (install, upgrade, rollback) and requires it to import from the installed tree.
 - **Dependency on PR #6**: the Memory Core concurrency fix is developed in another session (PR #6). This branch neither includes nor duplicates it; the Memory Core lock-timeout flake stays open here until #6 is integrated.
+
+## PR #6 incorporated and scheduled continuation
+- PR #6 (`d51bc79`, Memory Core lock fix, CI green, still open) merged into this branch at `9f52825` (no conflicts). Suites: 191 orchestration, 34 memory-core, 7 installer, `check_contract`, smoke (8/8) pass.
+- One-shot launchd job `com.jarvis.v1-final-validation` (user agent) fires 2026-11-29 17:45 America/Sao_Paulo (20:45Z; Codex 5h window reset is ~20:42:44Z). `fire.sh` runs `traycer agent send` to the coordinator agent of this Task (resume of the same session), guarded by an atomic `fired.lock` marker, then unloads itself and deletes its plist. Files: `~/.jarvis-platform/schedule/{fire.sh,mission.txt,fire.log}`.
+- Cancel: `launchctl bootout gui/$(id -u)/com.jarvis.v1-final-validation; rm -f ~/Library/LaunchAgents/com.jarvis.v1-final-validation.plist`. To block a run that already loaded: `mkdir ~/.jarvis-platform/schedule/fired.lock`.
+- Caveat: delivery of a message to the coordinator from the launchd context is unverified until it fires (a dry run could not be performed without waking the agent). If `fired.lock/result` says `failed`, see `fire.log`; the fallback is a manual resume with the contents of `mission.txt`.
