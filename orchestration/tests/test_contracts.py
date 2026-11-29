@@ -195,5 +195,16 @@ class ContractsTests(unittest.TestCase):
         new['quality_profile']='contract_only'
         self.assertIn('quality profile changed during handoff',validate_handoff(old,new,transfer))
 
+    def test_evidence_records_validate(self):
+        ev=Path(__file__).resolve().parents[1]/'evidence/return-drill-2026-11-29'
+        load=lambda n: json.loads((ev/n).read_text())
+        for n in ('run1-checkpoint.json','run2-checkpoint.json','run2-result.json'):
+            self.assertEqual(validate('execution',load(n)),[],n)
+        self.assertEqual(validate_handoff(load('run2-checkpoint.json'),load('run2-result.json')),[])
+        self.assertEqual(validate('route',load('route-copilot-defer.json')),[])
+        text=''.join(p.read_text() for p in ev.iterdir())
+        for leak in ('/Users/','732677e5','82145c1d','7da2ae49'):
+            self.assertNotIn(leak,text)
+
 
 if __name__=='__main__': unittest.main()

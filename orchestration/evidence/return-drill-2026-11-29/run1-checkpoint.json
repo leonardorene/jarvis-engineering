@@ -1,0 +1,56 @@
+{
+  "contract_version": "1.0",
+  "task": {
+    "id": "DRILL-RETURN-1",
+    "objective": "Synthetic one-file change with a test",
+    "source_ref": "/tmp/jarvis-drill/test_calc.py"
+  },
+  "executor": {
+    "provider": "copilot",
+    "model": "claude-haiku-5.5",
+    "reasoning": "low",
+    "agent_id": "executor-agent-run1"
+  },
+  "ownership": {
+    "coordinator_id": "coordinator-agent",
+    "executor_id": "executor-agent-run1",
+    "reviewer_id": "coordinator-agent"
+  },
+  "review": {
+    "required": false,
+    "status": "pending",
+    "evidence_ref": null
+  },
+  "quality_profile": "service_logic",
+  "worktree": {
+    "path": "/tmp/jarvis-drill",
+    "branch": "master",
+    "head": "8fd5da79016b"
+  },
+  "artifacts": [
+    {
+      "kind": "checkpoint",
+      "ref": "git:8fd5da79016b"
+    }
+  ],
+  "evidence": [],
+  "tests": [
+    {
+      "id": "unit",
+      "required": true,
+      "status": "pending",
+      "evidence_ref": null
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "return",
+      "required": true,
+      "status": "pending",
+      "evidence_ref": null
+    }
+  ],
+  "blockers": [],
+  "state": "implementing",
+  "next_step": "Developer sends compact result via reply thread"
+}
