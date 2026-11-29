@@ -1,0 +1,45 @@
+{
+  "version": "1.0",
+  "note": "Facts carry an origin. Context windows, prices and quotas are intentionally unknown unless an observed source is added. Observed or reported facts must cite an evidence_ref.",
+  "models": [
+    {
+      "provider": "copilot",
+      "model": "claude-haiku-5.5",
+      "tier": "low",
+      "facts": {
+        "code_edit": {
+          "value": null,
+          "origin": "unknown"
+        },
+        "context_window_tokens": {
+          "value": null,
+          "origin": "unknown"
+        },
+        "price": {
+          "value": null,
+          "origin": "unknown"
+        }
+      }
+    },
+    {
+      "provider": "copilot",
+      "model": "claude-sonnet-5.5",
+      "tier": "medium",
+      "facts": {
+        "code_edit": {
+          "value": true,
+          "origin": "observed",
+          "evidence_ref": "orchestration/evidence/return-drill-2026-11-29/"
+        },
+        "context_window_tokens": {
+          "value": null,
+          "origin": "unknown"
+        },
+        "price": {
+          "value": null,
+          "origin": "unknown"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+Python 3.12.16
+Linux 7.0.14-linuxkit
+8
+run 1: exit=0 seconds=0.36
+run 2: exit=0 seconds=0.36
+run 3: exit=0 seconds=0.35
+run 4: exit=0 seconds=0.35
+run 5: exit=0 seconds=0.34
+run 6: exit=0 seconds=0.35
+run 7: exit=0 seconds=0.35
+run 8: exit=0 seconds=0.38
+run 9: exit=0 seconds=0.43
+run 10: exit=0 seconds=0.38

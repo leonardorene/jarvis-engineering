@@ -1,0 +1,226 @@
+#!/usr/bin/env python3
+"""v0.9 Integration & Observability: unified `jarvis` CLI, structured events, mission state, diagnostics, install/upgrade/rollback.
+
+Python stdlib and local files only. No daemon, no orchestrator, no network. State lives under --home (or $JARVIS_PLATFORM_HOME).
+Install targets are always explicit; nothing is activated globally.
+"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+from datetime import datetime, timezone
+from pathlib import Path
+
+import efficiency
+import knowledge
+import proactive
+import providers
+from validate import ROOT
+
+EVENT_VERSION = '1.0'
+SUPPORTED_CONTRACTS = {'1.0'}
+EVENT_TYPES = ('mission.created', 'stage.completed', 'routing.decided', 'checkpoint.recorded', 'agent.state', 'mission.completed', 'mission.blocked')
+STAGES = ('discovery', 'context', 'readiness', 'planning', 'routing', 'delegation', 'checkpoint', 'recovery', 'validation', 'evidence', 'learning', 'recommendation')
+PAYLOAD = ('contracts', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis.py')
+
+
+def _now(): return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def home_dir(arg=None):
+    h = arg or os.environ.get('JARVIS_PLATFORM_HOME')
+    if not h: raise SystemExit('state home required: pass --home or set JARVIS_PLATFORM_HOME')
+    p = Path(h); p.mkdir(parents=True, exist_ok=True); return p
+
+
+# ---- events -----------------------------------------------------------------------------------------------------------
+def emit(home, etype, mission_id, data=None, now=None):
+    if etype not in EVENT_TYPES: raise ValueError(f'unknown event type {etype}')
+    if etype == 'stage.completed' and (data or {}).get('stage') not in STAGES: raise ValueError('unknown stage')
+    path = Path(home) / 'events.jsonl'
+    seq = len(path.read_text().splitlines()) + 1 if path.exists() else 1
+    ev = {'v': EVENT_VERSION, 'seq': seq, 'at': now or _now(), 'type': etype, 'mission': mission_id, 'data': data or {}}
+    with path.open('a') as f: f.write(json.dumps(ev, sort_keys=True) + '\n')
+    return ev
+
+
+def events(home, mission=None):
+    path = Path(home) / 'events.jsonl'
+    evs = [json.loads(l) for l in path.read_text().splitlines() if l.strip()] if path.exists() else []
+    return [e for e in evs if mission is None or e['mission'] == mission]
+
+
+def mission_state(home, mission):
+    evs, st = events(home, mission), {'mission': mission, 'status': 'unknown', 'stages': [], 'routing': [], 'checkpoints': 0, 'agents': {}, 'blocked_reason': None}
+    for e in evs:
+        t, d = e['type'], e['data']
+        if t == 'mission.created': st['status'] = 'running'
+        elif t == 'stage.completed': st['stages'].append(d['stage'])
+        elif t == 'routing.decided': st['routing'].append(d)
+        elif t == 'checkpoint.recorded': st['checkpoints'] += 1
+        elif t == 'agent.state': st['agents'][d['agent_id']] = d['state']
+        elif t == 'mission.blocked': st['status'], st['blocked_reason'] = 'blocked', d.get('reason')
+        elif t == 'mission.completed': st['status'] = 'complete'
+    st['next_stage'] = next((s for s in STAGES if s not in st['stages']), None)
+    return st
+
+
+def routing_history(home):
+    return [{'mission': e['mission'], 'at': e['at'], **e['data']} for e in events(home) if e['type'] == 'routing.decided']
+
+
+# ---- diagnostics ------------------------------------------------------------------------------------------------------
+def contract_versions(root=ROOT):
+    out = {}
+    for p in sorted((Path(root) / 'contracts').glob('*.json')):
+        d = json.loads(p.read_text())
+        v = d.get('version') or (d.get('properties', {}).get('contract_version', {}) or {}).get('const')
+        out[p.name] = v
+    return out
+
+
+def compat(root=ROOT):
+    vs = contract_versions(root)
+    return {'ok': all(v is None or v in SUPPORTED_CONTRACTS for v in vs.values()), 'supported': sorted(SUPPORTED_CONTRACTS),
+            'unsupported': sorted(k for k, v in vs.items() if v is not None and v not in SUPPORTED_CONTRACTS),
+            'unversioned': sorted(k for k, v in vs.items() if v is None)}
+
+
+def doctor(home=None, root=ROOT):
+    checks = [{'name': 'python>=3.9', 'ok': sys.version_info >= (3, 9), 'detail': sys.version.split()[0]}]
+    try: vs = contract_versions(root); checks.append({'name': 'contracts parse', 'ok': True, 'detail': f'{len(vs)} files'})
+    except (OSError, ValueError) as e: checks.append({'name': 'contracts parse', 'ok': False, 'detail': str(e)})
+    c = compat(root) if checks[-1]['ok'] else {'ok': False}
+    checks.append({'name': 'contract compatibility', 'ok': c['ok'], 'detail': c.get('unsupported', [])})
+    checks.append({'name': 'model registry', 'ok': not efficiency.registry_errors(), 'detail': efficiency.registry_errors()})
+    for m in PAYLOAD:
+        if not (Path(root) / m).exists(): checks.append({'name': f'payload {m}', 'ok': False, 'detail': 'missing'})
+    if home:
+        try:
+            with tempfile.NamedTemporaryFile(dir=home): pass
+            checks.append({'name': 'state home writable', 'ok': True, 'detail': str(home)})
+        except OSError as e: checks.append({'name': 'state home writable', 'ok': False, 'detail': str(e)})
+    return {'ok': all(c['ok'] for c in checks), 'checks': checks}
+
+
+# ---- install / upgrade / rollback --------------------------------------------------------------------------------------
+def _hash_tree(d):
+    d, h = Path(d), hashlib.sha256()
+    files = [p for p in d.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.name != 'MANIFEST.json']
+    for p in sorted(files, key=lambda p: str(p.relative_to(d))): h.update(str(p.relative_to(d)).encode()); h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def install(target, version, src=ROOT):
+    """Copy the payload to target/versions/<version>, verify its hash, then repoint `current`. The old version stays as `previous`."""
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', version): raise ValueError('invalid version string')
+    target, dest = Path(target), Path(target) / 'versions' / version
+    state = _read_state(target)
+    if dest.exists():
+        if version in (state.get('current'), state.get('previous')): raise ValueError(f'version {version} already installed')
+        shutil.rmtree(dest)  # unreferenced leftover from a crashed install or a rolled-back version
+    stage = Path(target) / f'.stage-{version}'
+    if stage.exists(): shutil.rmtree(stage)
+    stage.mkdir(parents=True)
+    for m in PAYLOAD:
+        s = Path(src) / m
+        if s.is_dir(): shutil.copytree(s, stage / m, ignore=shutil.ignore_patterns('__pycache__'))
+        elif s.exists(): shutil.copy2(s, stage / m)
+        else: shutil.rmtree(stage); raise FileNotFoundError(f'payload missing: {m}')
+    digest = _hash_tree(stage)
+    (stage / 'MANIFEST.json').write_text(json.dumps({'version': version, 'sha256': digest, 'installed_at': _now()}, indent=2))
+    (Path(target) / 'versions').mkdir(exist_ok=True)
+    stage.rename(dest)
+    state = {'current': version, 'previous': state.get('current')}
+    _write_state(target, state)
+    return {'installed': version, 'sha256': digest, 'previous': state['previous']}
+
+
+def _read_state(target):
+    p = Path(target) / 'state.json'
+    return json.loads(p.read_text()) if p.exists() else {}
+
+
+def _write_state(target, state):
+    tmp = Path(target) / 'state.json.tmp'
+    tmp.write_text(json.dumps(state, indent=2)); tmp.replace(Path(target) / 'state.json')
+
+
+def verify_install(target):
+    state = _read_state(target)
+    if not state.get('current'): return {'ok': False, 'why': 'nothing installed'}
+    d = Path(target) / 'versions' / state['current']
+    man = json.loads((d / 'MANIFEST.json').read_text())
+    return {'ok': _hash_tree(d) == man['sha256'], 'version': state['current']}
+
+
+def rollback(target):
+    state = _read_state(target)
+    prev = state.get('previous')
+    if not prev or not (Path(target) / 'versions' / prev).exists(): raise ValueError('no previous version to roll back to')
+    man = json.loads((Path(target) / 'versions' / prev / 'MANIFEST.json').read_text())
+    if _hash_tree(Path(target) / 'versions' / prev) != man['sha256']: raise ValueError('previous version failed integrity check')
+    _write_state(target, {'current': prev, 'previous': None, 'rolled_back_from': state['current']})
+    return {'current': prev, 'rolled_back_from': state['current']}
+
+
+# ---- smoke ------------------------------------------------------------------------------------------------------------
+def smoke():
+    with tempfile.TemporaryDirectory() as d:
+        home = Path(d) / 'home'; home.mkdir()
+        steps = []
+        def step(name, fn):
+            try: ok = bool(fn())
+            except Exception as e: ok = False; name += f' ({type(e).__name__}: {e})'
+            steps.append({'name': name, 'ok': ok})
+        step('doctor', lambda: doctor(home)['ok'])
+        step('event+state', lambda: (emit(home, 'mission.created', 'm') and mission_state(home, 'm')['status'] == 'running'))
+        step('efficiency budget', lambda: efficiency.plan_budget('low', 50)['admit'])
+        step('knowledge retrieval', lambda: knowledge.retrieve([{'id': 'a', 'kind': 'fact', 'text': 'quota reserve', 'status': 'active'}], 'quota') != [])
+        step('proactive report', lambda: proactive.health_report({'tasks': [{'id': 'a', 'state': 'todo'}]})['read_only'])
+        step('install/upgrade/rollback', lambda: _smoke_install(Path(d) / 'target'))
+        return {'ok': all(s['ok'] for s in steps), 'steps': steps}
+
+
+def _smoke_install(target):
+    install(target, '0.0.1'); install(target, '0.0.2')
+    return verify_install(target)['ok'] and rollback(target)['current'] == '0.0.1'
+
+
+def main(argv=None):
+    p = argparse.ArgumentParser(prog='jarvis', description=__doc__)
+    p.add_argument('--home')
+    sub = p.add_subparsers(dest='cmd', required=True)
+    sub.add_parser('doctor'); sub.add_parser('compat'); sub.add_parser('smoke'); sub.add_parser('routing-history')
+    e = sub.add_parser('emit'); e.add_argument('type'); e.add_argument('mission'); e.add_argument('--data', default='{}')
+    m = sub.add_parser('mission'); m.add_argument('mission')
+    h = sub.add_parser('health'); h.add_argument('snapshot')
+    r = sub.add_parser('route'); r.add_argument('registry'); r.add_argument('--complexity', default='low', choices=('low', 'medium', 'high')); r.add_argument('--mission')
+    for n in ('install', 'upgrade'):
+        i = sub.add_parser(n); i.add_argument('target'); i.add_argument('version')
+    rb = sub.add_parser('rollback'); rb.add_argument('target')
+    v = sub.add_parser('verify'); v.add_argument('target')
+    a = p.parse_args(argv)
+    if a.cmd == 'doctor': out = doctor(Path(a.home) if a.home else None)
+    elif a.cmd == 'compat': out = compat()
+    elif a.cmd == 'smoke': out = smoke()
+    elif a.cmd == 'emit': out = emit(home_dir(a.home), a.type, a.mission, json.loads(a.data))
+    elif a.cmd == 'mission': out = mission_state(home_dir(a.home), a.mission)
+    elif a.cmd == 'routing-history': out = routing_history(home_dir(a.home))
+    elif a.cmd == 'health': out = proactive.health_report(json.loads(Path(a.snapshot).read_text()))
+    elif a.cmd == 'route':
+        recs = json.loads(Path(a.registry).read_text())
+        out = providers.select(recs, a.complexity)
+        if a.mission: emit(home_dir(a.home), 'routing.decided', a.mission, {'decision': out['decision'], 'mode': out['mode'], 'candidate': out['candidate']})
+    elif a.cmd in ('install', 'upgrade'): out = install(a.target, a.version)
+    elif a.cmd == 'rollback': out = rollback(a.target)
+    else: out = verify_install(a.target)
+    print(json.dumps(out, indent=2))
+    return 0 if out.get('ok', True) is not False else 1
+
+
+if __name__ == '__main__': sys.exit(main())
