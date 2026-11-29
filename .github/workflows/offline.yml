@@ -1,0 +1,16 @@
+name: Offline checks
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Memory core tests
+        run: cd memory-core && python -m unittest -v test_jarvis_memory
+      - name: Harness self-check with synthetic skills
+        run: |
+          python harness/scripts/synthetic_skills.py "$RUNNER_TEMP/fixture-skills"
+          AGENT_SKILLS_ROOT="$RUNNER_TEMP/fixture-skills" CODEX_HOME="$RUNNER_TEMP/empty-codex" python harness/scripts/run_harness.py

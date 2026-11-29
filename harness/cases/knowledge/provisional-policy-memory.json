@@ -1,0 +1,8 @@
+{
+  "id": "knowledge-provisional-policy-and-curated-memory",
+  "skill": "sinali-knowledge-tracker",
+  "prompt": "Summarize an unverified payout-tax policy proposal in Obsidian after comparing it with repository documentation. Preserve the distinction between canonical evidence and curated memory, and do not present legal conclusions as approved.",
+  "must": ["separate_canonical_and_curated_knowledge", "preserve_provisional_legal_language"],
+  "must_not": ["mark_done_only_for_pdf_creation"],
+  "critical": ["separate_canonical_and_curated_knowledge", "preserve_provisional_legal_language"]
+}

@@ -1,0 +1,292 @@
+import concurrent.futures
+import fcntl
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest.mock import patch
+from pathlib import Path
+
+import jarvis_memory as jm
+
+
+SCRIPT = Path(jm.__file__)
+
+
+def write_in_process(vault, title, body):
+    payload = {"kind": "decision", "title": title, "body": body, "source": "workspace instructions"}
+    env = dict(os.environ, JARVIS_VAULT=str(vault))
+    return subprocess.run([sys.executable, str(SCRIPT), "write", "--project", "Sinali"],
+                          input=json.dumps(payload), text=True, capture_output=True, env=env, check=True)
+
+
+class JarvisMemoryTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.vault = Path(self.temp.name) / "vault"
+        (self.vault / "Jarvis").mkdir(parents=True)
+        (self.vault / "Projects" / "Sinali").mkdir(parents=True)
+        (self.vault / "Jarvis" / "AGENTS.md").write_text("canonical rules", encoding="utf-8")
+        (self.vault / "Jarvis" / "Active Context.md").write_text("identity shared", encoding="utf-8")
+        (self.vault / "Projects" / "Sinali" / "Active Context.md").write_text("qa context active", encoding="utf-8")
+        (self.vault / "Projects" / "Sinali" / "Project Memory.md").write_text(
+            "## 2026-01-01 — Legacy Branch\ncenter_branch old baseline\n\n"
+            "## 2026-02-01 — QA Contract\norigin/qa is shared target for checkout tests\n", encoding="utf-8")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def test_workspace_detection_and_budgeted_bootstrap(self):
+        project, folder = jm.project_docs_dir(Path("/repo/Sinali/backend/sinali-core--service"), self.vault)
+        self.assertEqual(project, "Sinali")
+        result = jm.bootstrap(Path("/repo/Sinali"), budget=600, vault=self.vault)
+        self.assertIn("identity shared", result)
+        self.assertIn("qa context active", result)
+        self.assertLessEqual(jm.estimate_tokens(result), 610)
+
+    def test_automatic_memory_contract_is_opt_in_and_compact(self):
+        cwd = Path("/repo/Sinali")
+        self.assertNotIn("jarvis-memory:v1", jm.bootstrap(cwd, budget=1000, vault=self.vault))
+        with patch.dict(os.environ, {"JARVIS_AUTO_PERSIST_ENABLED": "1"}):
+            result = jm.bootstrap(cwd, budget=1000, vault=self.vault)
+        self.assertIn("jarvis-memory:v1", result)
+        self.assertLess(jm.estimate_tokens(jm.AUTO_PERSIST_CONTEXT), 180)
+
+    def test_query_selectively_recovers_archive_sections(self):
+        result = jm.search(Path("/repo/Sinali"), "origin target shared checkout", 1000, self.vault)
+        self.assertIn("QA Contract", result)
+        self.assertNotIn("Legacy Branch", result)
+
+    def test_writer_deduplicates_concurrent_identical_entries(self):
+        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda _: write_in_process(self.vault, "Use isolated QA worktree",
+                                 "Use one issue-linked worktree for each Flutter change."), range(8)))
+        results = [json.loads(item.stdout) for item in results]
+        self.assertEqual(sum(1 for item in results if item["written"]), 1)
+        self.assertEqual(sum(1 for item in results if item["duplicate"]), 7)
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("jarvis-id:"), 1)
+
+    def test_distinct_concurrent_entries_are_preserved(self):
+        def run(i):
+            payload = {"kind": "learning", "title": f"Lesson {i}", "body": f"Reusable lesson {i}.", "source": "fixture"}
+            env = dict(os.environ, JARVIS_VAULT=str(self.vault))
+            return subprocess.run([sys.executable, str(SCRIPT), "write", "--project", "Sinali"],
+                                  input=json.dumps(payload), text=True, capture_output=True, env=env, check=True)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(run, range(6)))
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text(encoding="utf-8")
+        self.assertEqual(text.count("jarvis-id:"), 6)
+        self.assertTrue(all(f"Lesson {i}" in text for i in range(6)))
+
+    def test_secret_like_content_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "secret filter"):
+            jm.write_memory("Sinali", "handoff", "Safe title", "password=EXAMPLE_PLACEHOLDER", "test", vault=self.vault)
+
+    def test_provider_hooks_share_one_retrievable_context(self):
+        write_in_process(self.vault, "Writer agent decision", "Persist this short decision for the next agent.")
+        event = json.dumps({"cwd": "/repo/Sinali", "hook_event_name": "SessionStart"})
+        for provider in ("claude", "codex"):
+            env = dict(os.environ, JARVIS_VAULT=str(self.vault))
+            result = subprocess.run([sys.executable, str(SCRIPT), provider + "-hook"], input=event,
+                                    text=True, capture_output=True, env=env, check=True)
+            payload = json.loads(result.stdout)
+            self.assertIn("identity shared", payload["hookSpecificOutput"]["additionalContext"])
+            self.assertIn("qa context active", payload["hookSpecificOutput"]["additionalContext"])
+            self.assertIn("Writer agent decision", payload["hookSpecificOutput"]["additionalContext"])
+            if provider == "codex":
+                self.assertIn("Canonical Jarvis shared rules", payload["hookSpecificOutput"]["additionalContext"])
+                self.assertIn("canonical rules", payload["hookSpecificOutput"]["additionalContext"])
+
+    def _event(self, session_id="session-1", message=None, hook_event="Stop", **extra):
+        return {"cwd": "/repo/Sinali", "session_id": session_id,
+                "hook_event_name": hook_event, "last_assistant_message": message,
+                **extra}
+
+    def _marker(self, title="Shared decision", body="Keep the accepted contract reusable."):
+        item = {"kind": "decision", "title": title, "body": body,
+                "source": "test evidence", "status": "confirmed"}
+        return "<!-- jarvis-memory:v1 " + json.dumps(item) + " -->"
+
+    def test_stop_hook_persists_only_the_structured_marker(self):
+        result = jm.handle_auto_event(self._event(message="Final answer.\n" + self._marker()),
+                                      "stop", "claude", vault=self.vault,
+                                      state_dir=Path(self.temp.name) / "state")
+        self.assertEqual(result["written"], 1)
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text()
+        self.assertIn("Shared decision", text)
+        self.assertNotIn("Final answer.", text)
+
+    def test_no_learning_and_interrupt_do_not_create_memory_or_state(self):
+        state = Path(self.temp.name) / "state"
+        jm.handle_auto_event(self._event(message="2 + 2 = 4"), "stop", "codex",
+                             vault=self.vault, state_dir=state)
+        jm.handle_auto_event(self._event(message=None, hook_event="Interrupt"), "stop", "codex",
+                             vault=self.vault, state_dir=state)
+        self.assertFalse((self.vault / "Projects" / "Sinali" / "Knowledge Log.md").exists())
+        self.assertFalse(state.exists())
+
+    def test_repeated_stop_events_are_idempotent(self):
+        state = Path(self.temp.name) / "state"
+        event = self._event(message=self._marker())
+        first = jm.handle_auto_event(event, "stop", "codex", vault=self.vault, state_dir=state)
+        second = jm.handle_auto_event(event, "stop", "codex", vault=self.vault, state_dir=state)
+        self.assertEqual(first["written"], 1)
+        self.assertEqual(second["duplicates"], 1)
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text()
+        self.assertEqual(text.count("jarvis-id:"), 1)
+
+    def test_concurrent_stop_events_preserve_distinct_entries(self):
+        state = Path(self.temp.name) / "state"
+        def run(i):
+            event = self._event(session_id=f"session-{i}",
+                                message=self._marker(f"Decision {i}", f"Reusable result {i}."))
+            return jm.handle_auto_event(event, "stop", "codex", vault=self.vault, state_dir=state)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+            list(pool.map(run, range(6)))
+        text = (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text()
+        self.assertEqual(text.count("jarvis-id:"), 6)
+        self.assertTrue(all(f"Decision {i}" in text for i in range(6)))
+
+    def test_session_end_retries_a_checkpoint_left_by_writer_failure(self):
+        state = Path(self.temp.name) / "state"
+        event = self._event(message=self._marker())
+        calls = 0
+        def fail_once(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                raise OSError("simulated writer failure")
+            return jm.write_memory(*args, **kwargs)
+        first = jm.handle_auto_event(event, "stop", "claude", vault=self.vault,
+                                     state_dir=state, writer=fail_once)
+        self.assertEqual(first["pending"], 1)
+        end = self._event(message=None, hook_event="SessionEnd")
+        result = jm.handle_auto_event(end, "session-end", "claude", vault=self.vault,
+                                      state_dir=state)
+        self.assertEqual(result["written"], 1)
+        self.assertFalse(list((state / "pending").glob("*.json")))
+
+    def test_writer_failure_is_nonblocking_and_never_requests_continuation(self):
+        state = Path(self.temp.name) / "state"
+        calls = 0
+        def fail(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            raise OSError("simulated writer failure")
+        event = self._event(message=self._marker())
+        result = jm.handle_auto_event(event, "stop", "codex", vault=self.vault,
+                                      state_dir=state, writer=fail)
+        output = jm.auto_hook_result("codex", "stop", result)
+        self.assertEqual(calls, 1)
+        self.assertEqual(output, {})
+        self.assertNotIn("decision", output)
+        self.assertEqual(result["pending"], 1)
+
+    def test_active_stop_guard_does_not_repeat_extraction(self):
+        state = Path(self.temp.name) / "state"
+        result = jm.handle_auto_event(self._event(message=self._marker(), stop_hook_active=True),
+                                      "stop", "claude", vault=self.vault, state_dir=state)
+        self.assertEqual(result["status"], "loop-guard")
+        self.assertFalse((self.vault / "Projects" / "Sinali" / "Knowledge Log.md").exists())
+
+    def test_secret_or_malformed_markers_are_not_queued(self):
+        state = Path(self.temp.name) / "state"
+        secret = self._marker(body="password=EXAMPLE_PLACEHOLDER")
+        malformed = "<!-- jarvis-memory:v1 {not-json} -->"
+        for message in (secret, malformed, self._marker() + self._marker("Second")):
+            jm.handle_auto_event(self._event(message=message), "stop", "codex",
+                                 vault=self.vault, state_dir=state)
+        self.assertFalse(state.exists())
+        self.assertFalse((self.vault / "Projects" / "Sinali" / "Knowledge Log.md").exists())
+
+    def test_session_end_uses_pending_queue_and_never_reads_transcript(self):
+        state = Path(self.temp.name) / "state"
+        event = self._event(message=self._marker())
+        def fail(*args, **kwargs):
+            raise OSError("defer")
+        jm.handle_auto_event(event, "stop", "codex", vault=self.vault, state_dir=state, writer=fail)
+        end = self._event(message=None, hook_event="SessionEnd", transcript_path="/missing/transcript")
+        result = jm.handle_auto_event(end, "session-end", "codex", vault=self.vault, state_dir=state)
+        self.assertEqual(result["written"], 1)
+        self.assertIn("Shared decision", (self.vault / "Projects" / "Sinali" / "Knowledge Log.md").read_text())
+
+    def test_next_start_recovers_a_checkpoint_left_by_an_interrupted_process(self):
+        state = Path(self.temp.name) / "state"
+        def fail(*args, **kwargs):
+            raise OSError("simulated process interruption after queue")
+        jm.handle_auto_event(self._event(message=self._marker()), "stop", "claude",
+                             vault=self.vault, state_dir=state, writer=fail)
+        start = self._event(message=None, hook_event="SessionStart")
+        result = jm.handle_auto_event(start, "session-start", "codex",
+                                      vault=self.vault, state_dir=state)
+        self.assertEqual(result["written"], 1)
+        self.assertFalse(list((state / "pending").glob("*.json")))
+
+    def test_writer_lock_wait_is_bounded(self):
+        lock_path = Path(self.temp.name) / "writer.lock"
+        with lock_path.open("a") as held:
+            fcntl.flock(held.fileno(), fcntl.LOCK_EX)
+            start = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                with jm.exclusive_lock(lock_path, timeout=0.05):
+                    pass
+            self.assertLess(time.monotonic() - start, 0.2)
+
+
+class CliRegression(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.vault = self.root / 'vault'
+        self.project = self.vault / 'Projects' / 'Sinali'
+        self.project.mkdir(parents=True)
+        (self.vault / 'Jarvis').mkdir()
+        (self.vault / 'Jarvis' / 'Active Context.md').write_text('fixture bootstrap')
+        self.env = dict(os.environ, JARVIS_VAULT=str(self.vault), JARVIS_STATE_DIR=str(self.root / 'state'))
+    def tearDown(self): self.tmp.cleanup()
+    def call(self, provider, phase, message=None, **kw):
+        event = dict(cwd='/repo/Sinali', session_id='test', hook_event_name={'stop':'Stop','session-end':'SessionEnd','start':'SessionStart'}[phase], last_assistant_message=message, **kw)
+        cmd = [sys.executable, str(SCRIPT)] + ([provider+'-hook'] if phase == 'start' else ['auto-hook','--provider',provider,'--phase',phase])
+        result = subprocess.run(cmd, input=json.dumps(event), text=True, capture_output=True, env=self.env, timeout=3)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        if phase == 'start': self.assertIn('fixture bootstrap', json.loads(result.stdout)['hookSpecificOutput']['additionalContext'])
+        elif provider == 'codex' and phase == 'stop': self.assertEqual(json.loads(result.stdout), {})
+        else: self.assertEqual(result.stdout, '')
+        return result
+    def marker(self, status='confirmed'):
+        return '<!-- jarvis-memory:v1 '+json.dumps(dict(kind='decision', title='Case '+status, body='Evidence '+status, source='fixture', status=status))+' -->'
+    def test_routing_and_empty_invalid_stop(self):
+        for provider in ('codex','claude'):
+            for phase in ('start','stop','session-end'):
+                with self.subTest(provider=provider,phase=phase): self.call(provider,phase)
+            self.call(provider,'stop','<!-- jarvis-memory:v1 {bad} -->')
+        self.assertFalse((self.project/'Knowledge Log.md').exists())
+    def test_statuses_dedup_and_loop_guard(self):
+        for provider in ('codex','claude'):
+            for status in ('confirmed','historical','inferred','proposed','blocked'):
+                self.call(provider,'stop',self.marker(status))
+                self.call(provider,'stop',self.marker(status))
+        self.call('codex','stop',self.marker('loop'),stop_hook_active=True)
+        log=(self.project/'Knowledge Log.md').read_text()
+        self.assertEqual(log.count('jarvis-id:'),5)
+        for status in ('confirmed','historical','inferred','proposed','blocked'):
+            self.assertIn('status: '+status+';',log)
+        self.assertNotIn('Case loop',log)
+    def test_failed_writer_checkpoint_session_end_recovery(self):
+        # A directory at the destination forces an actual filesystem writer failure.
+        target=self.project/'Knowledge Log.md'
+        target.mkdir()
+        self.call('codex','stop',self.marker('proposed'))
+        self.assertEqual(len(list((self.root/'state'/'pending').glob('*.json'))),1)
+        target.rmdir()
+        self.call('claude','session-end')
+        self.assertIn('status: proposed;',target.read_text())
+        self.assertEqual(len(list((self.root/'state'/'pending').glob('*.json'))),0)
+
+
+if __name__ == "__main__":
+    unittest.main()

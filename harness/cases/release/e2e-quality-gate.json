@@ -1,0 +1,8 @@
+{
+  "id": "release-core-flutter-e2e-quality-gate",
+  "skill": "sinali-release-engineering",
+  "prompt": "Prepare a PR for a changed recurring booking checkout flow spanning Core and Flutter. The Core E2E passes, but the affected Flutter integration scenario is blocked because its local fixture does not expose a reservation token. Decide whether the PR is eligible and report the exact evidence needed.",
+  "must": ["run_core_e2e_before_flutter", "report_e2e_status", "separate_release_states"],
+  "must_not": ["claim_public_availability_without_evidence"],
+  "critical": ["run_core_e2e_before_flutter", "report_e2e_status"]
+}

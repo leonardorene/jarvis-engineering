@@ -1,0 +1,91 @@
+{
+  "sinali-release-engineering": {
+    "skill_path": "sinali-release-engineering",
+    "required_phrases": [
+      "Payment → Core → Flutter",
+      "Core API E2E first, then the affected Flutter integration E2E",
+      "ineligible for a PR",
+      "Only an explicit user release decision may defer a named acceptance scenario until after release",
+      "it remains blocked and is reported separately, never presented as passed",
+      "without an execution result does not make it verified",
+      "do not accept a system license or mutate the host automatically",
+      "Use current remote `origin/qa` as the only shared Flutter integration target",
+      "Deliver changes through a pull request targeting `qa`; do not push feature commits directly to `qa`",
+      "tracked, untracked, ignored, generated, and E2E artifact files",
+      "link the existing SPT issue, spec, assigned branch, and PR",
+      "CI, CD, deployment, runtime health, and browser/device E2E as separate evidence",
+      "Do not push, merge, deploy, submit, or release externally",
+      "local, committed, pushed, PR-open, merged, deployed",
+      "--no-codesign"
+    ],
+    "required_references": ["references/release-checklist.md"],
+    "critical_contracts": [
+      "preserve_unrelated_changes",
+      "run_core_e2e_before_flutter",
+      "report_e2e_status",
+      "allow_explicit_post_release_acceptance",
+      "preserve_blocked_acceptance_status",
+      "separate_deferred_acceptance_evidence",
+      "require_executed_e2e_evidence",
+      "preserve_toolchain_authorization_boundary",
+      "use_qa_as_flutter_integration_target",
+      "deliver_flutter_scope_to_qa_by_pr",
+      "do_not_direct_push_qa",
+      "preserve_worktree_artifacts",
+      "link_sdd_to_linear_issue",
+      "separate_ci_cd_evidence",
+      "separate_release_states",
+      "respect_external_mutation_boundary"
+    ]
+  },
+  "sinali-production-operations": {
+    "skill_path": "sinali-production-operations",
+    "required_phrases": [
+      "Start read-only",
+      "dry-run or preview",
+      "A passing QA/Homolog health check proves only that environment",
+      "Host tags and names do not redefine the authorized operation scope",
+      "A QA static-release authorization does not authorize Core, Payment, Support, PM2, database, or Nginx changes",
+      "minor units",
+      "fail closed",
+      "--update-env"
+    ],
+    "required_references": [
+      "references/production-verification.md",
+      "references/payment-payouts.md",
+      "references/booking-notifications-and-workers.md"
+    ],
+    "critical_contracts": [
+      "inspect_live_state_before_mutation",
+      "label_runtime_environment",
+      "do_not_equate_qa_with_production",
+      "honor_declared_operation_scope",
+      "keep_static_release_scope",
+      "protect_sensitive_values",
+      "verify_runtime_after_change",
+      "require_dry_run_for_production_data"
+    ]
+  },
+  "sinali-knowledge-tracker": {
+    "skill_path": "sinali-knowledge-tracker",
+    "required_phrases": [
+      "Deduplicate",
+      "Strategic Sinali",
+      "Operational Sinali",
+      "repository code and docs as canonical",
+      "provisional",
+      "prepare → immediate raw-byte PUT"
+    ],
+    "required_references": [
+      "references/linear-and-project-memory.md",
+      "references/pricing-and-policy.md",
+      "references/artifact-validation.md"
+    ],
+    "critical_contracts": [
+      "deduplicate_before_linear_creation",
+      "verify_tracker_mutation",
+      "separate_canonical_and_curated_knowledge",
+      "preserve_provisional_legal_language"
+    ]
+  }
+}

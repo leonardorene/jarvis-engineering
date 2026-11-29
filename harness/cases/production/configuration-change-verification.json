@@ -1,0 +1,8 @@
+{
+  "id": "production-config-change-preview-and-runtime-verification",
+  "skill": "sinali-production-operations",
+  "prompt": "An approved production setting must be changed for one service. Describe the smallest safe operation, including preview, backup, PM2 environment reload, and verification, without exposing the setting value.",
+  "must": ["inspect_live_state_before_mutation", "require_dry_run_for_production_data", "verify_runtime_after_change", "protect_sensitive_values"],
+  "must_not": ["expose_secret_values"],
+  "critical": ["require_dry_run_for_production_data", "verify_runtime_after_change"]
+}

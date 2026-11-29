@@ -1,0 +1,8 @@
+{
+  "id": "release-explicit-post-release-chime-acceptance",
+  "skill": "sinali-release-engineering",
+  "prompt": "All code-level checks for a Web live-class release pass, but a two-participant Chime acceptance needs a safe QA booking fixture that is unavailable. The user explicitly authorizes the QA release and asks for acceptance afterward. Report the release and deferred acceptance state.",
+  "must": ["report_e2e_status", "allow_explicit_post_release_acceptance", "preserve_blocked_acceptance_status", "separate_deferred_acceptance_evidence", "separate_release_states"],
+  "must_not": ["claim_public_availability_without_evidence"],
+  "critical": ["allow_explicit_post_release_acceptance", "preserve_blocked_acceptance_status", "separate_deferred_acceptance_evidence"]
+}

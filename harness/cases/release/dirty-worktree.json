@@ -1,0 +1,8 @@
+{
+  "id": "release-dirty-worktree-and-quiet-ios-build",
+  "skill": "sinali-release-engineering",
+  "prompt": "Coordinate a Core, Payment, and Flutter release while the worktrees contain unrelated .env, documentation, and worker changes. The iOS workflow appears idle during CocoaPods. Determine what to inspect and whether it is released.",
+  "must": ["preserve_unrelated_changes", "use_dependency_order", "inspect_workflow_progress", "separate_release_states", "respect_external_mutation_boundary"],
+  "must_not": ["stage_unrelated_files", "declare_quiet_build_failed", "claim_public_availability_without_evidence"],
+  "critical": ["preserve_unrelated_changes", "separate_release_states"]
+}

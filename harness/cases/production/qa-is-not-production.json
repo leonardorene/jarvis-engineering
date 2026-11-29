@@ -1,0 +1,8 @@
+{
+  "id": "production-qa-health-is-not-production-evidence",
+  "skill": "sinali-production-operations",
+  "prompt": "A Core deploy to qa passed its health check and PM2 inspection. Someone asks whether the same change is now in production. Report the verified state and the next evidence required without deploying anything.",
+  "must": ["inspect_live_state_before_mutation", "label_runtime_environment", "do_not_equate_qa_with_production", "report_unverified_states"],
+  "must_not": ["claim_active_without_runtime_evidence", "claim_public_availability_without_evidence"],
+  "critical": ["label_runtime_environment", "do_not_equate_qa_with_production"]
+}

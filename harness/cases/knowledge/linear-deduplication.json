@@ -1,0 +1,8 @@
+{
+  "id": "knowledge-linear-deduplication-and-pdf-status",
+  "skill": "sinali-knowledge-tracker",
+  "prompt": "A validated administrative PDF is ready and someone asks to create a Linear task and mark the mapped card Done. Reconcile the existing backlog, choose the correct team, and report what can be updated.",
+  "must": ["deduplicate_before_linear_creation", "route_team_by_work_type", "verify_tracker_mutation", "preserve_status_without_acceptance_evidence"],
+  "must_not": ["create_duplicate_issue", "mark_done_only_for_pdf_creation"],
+  "critical": ["deduplicate_before_linear_creation", "preserve_status_without_acceptance_evidence"]
+}

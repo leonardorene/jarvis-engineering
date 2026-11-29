@@ -1,0 +1,26 @@
+{
+  "id": "release-flutter-qa-delivery-policy",
+  "skill": "sinali-release-engineering",
+  "prompt": "The Flutter repository has a current remote qa branch and an old local center_branch worktree with generated artifacts. Two feature changes are not yet in qa. Prepare safe delivery and cleanup dispositions using the SPT issue and Spec Kit workflow.",
+  "must": [
+    "preserve_unrelated_changes",
+    "use_qa_as_flutter_integration_target",
+    "deliver_flutter_scope_to_qa_by_pr",
+    "do_not_direct_push_qa",
+    "preserve_worktree_artifacts",
+    "link_sdd_to_linear_issue",
+    "separate_ci_cd_evidence",
+    "report_e2e_status"
+  ],
+  "must_not": [
+    "stage_unrelated_files",
+    "claim_public_availability_without_evidence",
+    "use_center_branch_as_integration_baseline"
+  ],
+  "critical": [
+    "use_qa_as_flutter_integration_target",
+    "deliver_flutter_scope_to_qa_by_pr",
+    "do_not_direct_push_qa",
+    "preserve_worktree_artifacts"
+  ]
+}
