@@ -209,6 +209,13 @@ class RouteMatrix(unittest.TestCase):
         # spoof with a different declared agent still blocks
         self.setUp(); self.f.cand('a')['agent'] = 'other'; self.claim(self.scope); self.deferred('overlaps a claim by other')
 
+    def test_O14_declared_agent_does_not_change_the_result(self):
+        base = self.f.run()
+        for name in ('agent-b', 'other', 'x' * 40):
+            with self.subTest(name):
+                for c in self.f.context['candidates']: c['agent'] = name
+                self.assertEqual(self.f.run(), base)
+
     def test_O13_cooperative_transfer_after_release(self):
         self.claim(self.scope, agent='agent-a', worktree=self.f.cand('a')['workspace']['worktree']); self.deferred('overlaps a claim by agent-a')
         self.f.context['ownership']['claims'].clear(); self.admitted('a')  # claim released, context updated

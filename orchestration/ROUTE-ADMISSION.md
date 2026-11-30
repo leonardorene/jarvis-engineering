@@ -7,7 +7,7 @@
 | Input | Source | Trusted for |
 | --- | --- | --- |
 | Mission | v0.5 planner (`contracts/mission.schema.json`) | `mission_id`, `scope`, `complexity.level` (minimum tier and reasoning) |
-| Context | operator, `contracts/route-context.schema.json`; **not authenticated** | required capabilities, ownership claims, per-candidate observation (agent, capabilities, workspace) |
+| Context | operator, `contracts/route-context.schema.json`; **not authenticated** | required capabilities, ownership claims, per-candidate observation (capabilities, workspace; `agent` is informative only and never used in the decision) |
 | Registry | provider records (`contracts/provider.schema.json`, `check_record`) | auth, availability, quota, auto-routing, models |
 
 **Binding:**
@@ -40,7 +40,7 @@ A model is a candidate when its tier is at least `complexity_to_tier[mission.com
 
 The registry must also have unique providers and unique `(provider, model)` pairs. A context observation for a model not in the registry, or a duplicate observation, rejects the context.
 
-## Matrix (46 rows, local run 2026-11-30, all pass)
+## Matrix (47 rows, local run 2026-11-30, all pass)
 
 | ID | Invariant | Mutation | Expected |
 | --- | --- | --- | --- |
@@ -75,6 +75,7 @@ The registry must also have unique providers and unique `(provider, model)` pair
 | O11 | A scope escaping the repository fails closed | claim `../elsewhere` | defer |
 | O12 | The declared identity never exempts a claim | candidate declares the claim holder's `agent` on the scope (CP1/CP3) or the worktree (CP2); a different declared agent | defer |
 | O13 | Cooperative transfer | claim held → defer; claim released and removed from the context → admit | defer, then admit |
+| O14 | Declared agent is irrelevant without claims (A1) | same fixture, only `candidates[].agent` varies | identical decision, candidate and records |
 | P1 | Auth state and origin | unauthenticated; cached origin | defer |
 | P2 | Auth not stale, not future | checked months ago; checked in the future | defer |
 | P3 | Availability usable and not future-dated | unavailable; future `checked_at` | defer |
@@ -137,6 +138,7 @@ All of these are fixed in the commits after `25c8e19`.
     - A4: a mutant restoring the exemption on the scope or the worktree is caught (O12, O13).
     - A5: the consolidated suite passes.
   - **Transfer procedure:** release the previous claim and remove it from `ownership.claims`, refresh the ownership observation, then route. The new executor claims only after admission.
+  - **Continuing an executor that already holds the claim** also goes through this procedure: re-routing while the claim is held defers (CP3). Continuing an existing agent in place, without a new admission, does not go through `jarvis route`.
 - **Temporal validity of telemetry:** all times must be timezone-aware, and a naive or malformed time defers.
   - Context observations, plus provider `availability` and `quota`: fresh while `checked_at <= now < valid_until`. Provider entries must also have origin `telemetry_fresh`, so `cached` and `operator_observed` defer.
   - Provider `auth`: origin `telemetry_fresh`, `checked_at <= now`, and age `now - checked_at` no greater than the quota observation's own window (`valid_until - checked_at`).
