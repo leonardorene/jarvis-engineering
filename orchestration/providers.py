@@ -5,6 +5,7 @@ import hashlib
 from datetime import datetime, timezone
 import json
 from pathlib import Path
+import posixpath
 import re
 
 from validate import ROOT, _time, validate
@@ -38,26 +39,33 @@ def _fresh_fact(fact, now):
 GLOB = re.compile(r'[*?\[{]')
 
 
+def norm_scope(scope):
+    """Full normalized scope string: backslashes as `/`, `posixpath.normpath` (collapses `./`, `//`, `a/../b`), no leading or
+    trailing `/` (scopes are repository-relative, so `/x` and `x` are the same area), case-folded (case-insensitive file systems
+    exist, so case variants must collide). The repository root is ''. Used as-is for EQUALITY; globs stay literal here."""
+    s = posixpath.normpath(scope.strip().replace('\\', '/') or '.').lstrip('/').casefold()
+    return '' if s == '.' else s
+
+
 def _scope_key(scope):
-    """Normalized scope: `./` and duplicate slashes removed, no trailing slash, case-folded (case-insensitive file systems
-    exist, so case variants must collide). Returns (literal prefix, is_glob)."""
-    s = re.sub(r'/+', '/', scope.strip().replace('\\', '/'))
-    while s.startswith('./'): s = s[2:]
-    s = s.rstrip('/').casefold()
+    """(literal prefix before the first glob character, is_glob) of the normalized scope; only for OVERLAP decisions."""
+    s = norm_scope(scope)
     m = GLOB.search(s)
     return (s[:m.start()], True) if m else (s, False)
 
 
 def scopes_overlap(a, b):
-    """Conservative overlap: equal paths, one inside the other, or a glob whose literal prefix is a prefix of the other side."""
+    """Conservative overlap of normalized scopes: equal paths, one inside the other, a glob whose literal prefix is a prefix of the
+    other side, the repository root, or a path that escapes the repository (`../`)."""
     (x, gx), (y, gy) = _scope_key(a), _scope_key(b)
+    if x == '..' or x.startswith('../') or y == '..' or y.startswith('../'): return True  # escapes the repository: fail closed
     if gx or gy:
         lx, ly = (x if gx else x + '/'), (y if gy else y + '/')
         return lx.startswith(ly) or ly.startswith(lx) or not x or not y
     return x == y or x.startswith(y + '/') or y.startswith(x + '/') or not x or not y
 
 
-def _worktree_key(path): return re.sub(r'/+', '/', path.strip()).rstrip('/').casefold()
+def _worktree_key(path): return posixpath.normpath(path.strip().replace('\\', '/')).casefold()
 
 
 def _context_errors(context, mission, records):
@@ -122,7 +130,7 @@ def admission(records, mission, context, now=None):
                 problems = []
                 if ws['authorized'] is not True: problems.append('workspace not authorized')
                 if not {'read', 'write'} <= set(ws['permissions']): problems.append('read+write permission not granted')
-                if {_scope_key(s) for s in ws['scopes']} != {_scope_key(s) for s in scopes}: problems.append('authorized scopes differ from the mission scopes')
+                if {norm_scope(s) for s in ws['scopes']} != {norm_scope(s) for s in scopes}: problems.append('authorized scopes differ from the mission scopes')
                 for claim in claims:
                     if claim['agent'] == agent: continue
                     hit = [s for s in scopes if scopes_overlap(s, claim['scope'])]

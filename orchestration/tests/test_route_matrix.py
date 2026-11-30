@@ -93,7 +93,18 @@ class RouteMatrix(unittest.TestCase):
             out = json.loads(buf.getvalue())
             self.assertEqual((code, out['decision'], out['candidate']['provider']), (0, 'admit', 'a'))
             hist = jarvis.routing_history(d / 'home')
-            self.assertEqual((hist[-1]['mission'], hist[-1]['decision']), (f.mission['mission_id'], 'admit'))
+            self.assertEqual((hist[-1]['mission'], hist[-1]['decision'], hist[-1]['why']), (f.mission['mission_id'], 'admit', 'lowest sufficient eligible model'))
+
+    def test_OK3_recorded_defer_carries_its_reason(self):
+        f = Fixture(datetime.now(timezone.utc)); f.mission['objective'] += ' (edited)'
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            for name, data in (('reg', f.records), ('mission', f.mission), ('ctx', f.context)): (d / f'{name}.json').write_text(json.dumps(data))
+            with redirect_stdout(io.StringIO()):
+                jarvis.main(['--home', str(d / 'home'), 'route', str(d / 'reg.json'), '--mission', str(d / 'mission.json'),
+                             '--context', str(d / 'ctx.json'), '--event-mission', f.mission['mission_id']])
+            ev = jarvis.routing_history(d / 'home')[-1]
+            self.assertEqual(ev['decision'], 'defer'); self.assertIn('mission_digest does not match the mission', ev['why'])
 
     # ---- B: binding of context to the canonical mission ----------------------------------------------------------------------
     def test_B1_context_absent(self):
@@ -158,6 +169,13 @@ class RouteMatrix(unittest.TestCase):
         self.f.mission['scope'] = ['src/a', 'src/b']; self.f.rebind()
         self.f.cand('a')['workspace']['scopes'] = ['./src/b/', 'src/a']; self.admitted('a')
 
+    def test_W5_glob_scopes_compare_as_full_strings(self):
+        self.f.mission['scope'] = ['docs/*']; self.f.rebind()
+        for auth in ('docs/[a]', 'docs/?', 'docs/*.md', 'docs/**'):
+            with self.subTest(auth):
+                self.f.cand('a')['workspace']['scopes'] = [auth]; self.deferred('authorized scopes differ from the mission scopes')
+        self.f.cand('a')['workspace']['scopes'] = ['./docs//*']; self.admitted('a')
+
     # ---- O: ownership claims (scopes and worktree) -----------------------------------------------------------------------------
     def claim(self, scope, agent='other', **k): self.f.context['ownership']['claims'].append({'agent': agent, 'scope': scope, **k})
 
@@ -184,6 +202,21 @@ class RouteMatrix(unittest.TestCase):
 
     def test_O6_worktree_claimed_by_another_agent(self):
         self.claim('unrelated/area', worktree='/wt/a/'); self.deferred('worktree claimed by other')
+
+    def test_O8_absolute_claim_overlaps_relative_scope(self):
+        self.claim('/' + self.scope); self.deferred('overlaps a claim by other')
+
+    def test_O9_dot_dot_claim_overlaps_after_normalization(self):
+        head, tail = self.scope.split('/', 1)
+        self.claim(f'{head}/x/../{tail}'); self.deferred('overlaps a claim by other')
+
+    def test_O10_worktree_spelling_variants_collide(self):
+        for wt in ('/wt/./a', '/wt//a', '/wt/b/../a', '/WT/A'):
+            with self.subTest(wt):
+                self.setUp(); self.claim('unrelated/area', worktree=wt); self.deferred('worktree claimed by other')
+
+    def test_O11_scope_escaping_the_repository_fails_closed(self):
+        self.claim('../elsewhere'); self.deferred('overlaps a claim by other')
 
     def test_O7_ownership_observation_stale_or_future(self):
         self.f.context['ownership']['valid_until'] = iso(NOW - timedelta(minutes=1)); self.deferred('ownership observation not fresh')

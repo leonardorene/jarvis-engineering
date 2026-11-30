@@ -292,7 +292,7 @@ def main(argv=None):
         if m_err or c_err: out = {**out, 'decision': 'defer', 'candidate': None, 'route': None, 'why': '; '.join(x for x in (m_err, c_err) if x)}
         if a.event_mission:
             if not isinstance(mission, dict) or a.event_mission != mission.get('mission_id'): raise SystemExit('event mission must match canonical mission')
-            emit(home_dir(a.home), 'routing.decided', a.event_mission, {'decision': out['decision'], 'mode': out['mode'], 'candidate': out['candidate']})
+            emit(home_dir(a.home), 'routing.decided', a.event_mission, {'decision': out['decision'], 'mode': out['mode'], 'candidate': out['candidate'], 'why': out.get('why')})
     elif a.cmd in ('install', 'upgrade'): out = install(a.target, a.version)
     elif a.cmd == 'rollback': out = rollback(a.target)
     else: out = verify_install(a.target)

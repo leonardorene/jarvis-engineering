@@ -22,12 +22,12 @@ A model is a candidate when its tier is at least `complexity_to_tier[mission.com
 - **Workspace:**
   - `authorized: true`;
   - `permissions` contains `read` and `write`;
-  - `scopes` equals the mission scopes as a normalized set (order, `./`, duplicate or trailing slashes and case do not matter);
+  - `scopes` equals the mission scopes as a set of **full normalized strings** (`norm_scope`: `posixpath.normpath`, no leading/trailing `/`, case-folded). Order, `./`, `a/../b`, duplicate or leading/trailing slashes and case do not matter. Globs are compared literally, so `docs/*` ≠ `docs/[a]`;
   - a `worktree` is declared.
 - **Ownership:**
   - The ownership observation must be fresh.
-  - No claim by **another** agent may overlap a mission scope. Overlap is conservative: equal paths, either path inside the other, or a glob (`* ? [ {`) whose literal prefix is a prefix of the other side. Paths are normalized as above, and `docs/booking` does not overlap `docs/bookings`.
-  - No other agent's claim may name the same worktree.
+  - No claim by **another** agent may overlap a mission scope. Overlap is conservative and works on normalized scopes. It covers equal paths, either path inside the other, a glob (`* ? [ {`) whose literal prefix is a prefix of the other side, the repository root, and any scope that escapes the repository (`../…`, fail closed). `docs/booking` does not overlap `docs/bookings`. The glob literal prefix is used only here, never for equality.
+  - No other agent's claim may name the same worktree (compared after `normpath` and case folding: `/wt/./a` = `/wt/a`).
 - **Provider:**
   - `routing.auto_enabled`;
   - `auth` must be `authenticated`, observed as `telemetry_fresh` and not in the future. Its age may not exceed the quota observation's freshness window (`quota.valid_until − quota.checked_at`).
@@ -40,12 +40,13 @@ A model is a candidate when its tier is at least `complexity_to_tier[mission.com
 
 The registry must also have unique providers and unique `(provider, model)` pairs. A context observation for a model not in the registry, or a duplicate observation, rejects the context.
 
-## Matrix (38 rows, local run 2026-11-30, all pass)
+## Matrix (44 rows, local run 2026-11-30, all pass)
 
 | ID | Invariant | Mutation | Expected |
 | --- | --- | --- | --- |
 | OK1 | Lowest sufficient tier admitted; every route record validates | none | admit `a`, mode `normal` |
-| OK2 | CLI with mission + context admits and records `routing.decided` | none (real clock) | admit, event for the mission |
+| OK2 | CLI with mission + context admits and records `routing.decided` with its `why` | none (real clock) | admit, event for the mission |
+| OK3 | A recorded defer carries its reason | mission edited after the context | event `defer` with `why` naming the digest mismatch |
 | B1 | Context required | context absent / `jarvis.route(registry)` only | defer |
 | B2 | Canonical mission required and valid | mission absent; mission without `scope` | defer |
 | B3 | Context bound to the mission id | `task_id` of another mission | defer |
@@ -60,6 +61,7 @@ The registry must also have unique providers and unique `(provider, model)` pair
 | W2 | Write permission | `['read']` | defer |
 | W3 | Authorized scopes equal mission scopes | extra scope | defer |
 | W4 | Scope order and spelling are not differences | `['./src/b/', 'src/a']` vs `['src/a', 'src/b']` | admit |
+| W5 | Glob scopes compare as full strings, not by literal prefix | mission `docs/*`; authorized `docs/[a]`, `docs/?`, `docs/*.md`, `docs/**` (`./docs//*` admits) | defer |
 | O1 | Another agent's claim on the same scope | same path | defer |
 | O2 | Nested paths overlap both ways | child, parent | defer |
 | O3 | Globs overlap | mission `docs/*` vs claim `docs/runbook`; claim `parent/**`; claim `*` | defer |
@@ -67,6 +69,10 @@ The registry must also have unique providers and unique `(provider, model)` pair
 | O5 | Own claim, disjoint and sibling-prefix claims do not block | own scope, `unrelated/area`, `scope+s` | admit |
 | O6 | Worktree claimed by another agent | `/wt/a/` | defer |
 | O7 | Ownership observation fresh | expired; future `checked_at` | defer |
+| O8 | Absolute claim overlaps the relative scope | `/backend/core/booking` vs `backend/core/booking` | defer |
+| O9 | `..` segments are normalized before overlap | `backend/x/../core/booking` | defer |
+| O10 | Worktree spelling variants collide | `/wt/./a`, `/wt//a`, `/wt/b/../a`, `/WT/A` vs `/wt/a` | defer |
+| O11 | A scope escaping the repository fails closed | claim `../elsewhere` | defer |
 | P1 | Auth state and origin | unauthenticated; cached origin | defer |
 | P2 | Auth not stale, not future | checked months ago; checked in the future | defer |
 | P3 | Availability usable and not future-dated | unavailable; future `checked_at` | defer |
@@ -96,6 +102,7 @@ The registry must also have unique providers and unique `(provider, model)` pair
 - unknown candidate
 - stale observation gating the workspace
 - ownership freshness
+- fixup `0d797e6`+1: equality by glob prefix (4 failures), leading `/` (1), scope `normpath` (5), worktree `normpath` (3), `..` fail-closed (1)
 
 ## Review of the Codex checkpoint `25c8e19` (read-only, before these changes)
 Confirmed by reproduction. Each case below was admitted before the fix unless noted:
@@ -119,6 +126,12 @@ Other gaps:
 All of these are fixed in the commits after `25c8e19`.
 
 ## Limits (not inferred)
+- **"Fresh" means not expired, not recent.** An observation is accepted while `checked_at <= now < valid_until`, whatever its age. There is no `max_observation_age`, so a year-old context observation valid for another year is admitted. Likewise, auth age is bounded only by the quota's own freshness window, which a long quota window inflates.
+- **Agent spoofing bypasses ownership.** Claims by the candidate's own `agent` are not conflicts, and the context is unauthenticated. Setting the candidate's `agent` to the claim holder therefore defeats the ownership check. Only an authenticated agent identity would close this.
+- **Legacy CLI break.**
+  - `jarvis route … --complexity low` now exits 2 (unknown argument).
+  - `--mission <ID>` is now read as a file path, so a bare ID defers with `mission unreadable: FileNotFoundError` and records no event. `--event-mission <ID>` replaces it.
+  - `jarvis.route(recs, 'low')` (no mission or context) always defers.
 - The context is operator input and is not authenticated. Agents, capabilities, permissions and claims are declarations. Admission proves they are consistent with the mission and fresh, not that they are true.
 - Independent review roles (`mission.roles` reviewer `independent_of`) are not enforced here, because admission selects one executor.
 - Conservation mode (operator-observed quota) is never admitted by `jarvis route`. It remains `providers.select(..., operator_authorized=True)`.
