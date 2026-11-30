@@ -8,6 +8,7 @@ no card changes; the de-dup file is local.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 from efficiency import parallelism_advice
@@ -28,26 +29,61 @@ def regressions(ci, recurring_min=2):
     return out
 
 
-def release_readiness(analysis, required, ci=(), evidence=None):
-    """Ready only with affirmative evidence: each required issue closed per v0.5, merged, and every gate of its quality profile passed;
-    plus a non-empty CI history whose latest result per check passes. Missing evidence is never success.
-    evidence = {issue: {'completed': True, 'merged': True, 'profile': <quality-policy profile>, 'gates': {gate: 'pass'}}}"""
+REVISION = re.compile(r'[0-9a-f]{40}([0-9a-f]{24})?')  # full SHA-1 or SHA-256 object id; branches, tags and short SHAs are mutable/ambiguous
+
+
+def immutable_revision(rev):
+    return isinstance(rev, str) and REVISION.fullmatch(rev) is not None
+
+
+def _gate(entry):
+    """Gate evidence: {'status': 'pass', 'revision': <sha>}. A legacy bare 'pass' string is read but carries no revision."""
+    return (entry, None) if isinstance(entry, str) else ((entry.get('status'), entry.get('revision')) if isinstance(entry, dict) else (None, None))
+
+
+def release_readiness(analysis, required, ci=(), evidence=None, revision=None):
+    """Ready only with affirmative evidence bound to ONE immutable target `revision` (full commit SHA):
+    - each required issue is closed per v0.5, completed (not canceled), merged, and its completion/merge evidence was verified at
+      `revision` (the release revision contains the merge);
+    - every gate of its declared quality profile passed at `revision`;
+    - CI: every check ever reported has a latest run on `revision` that passed; runs on other SHAs (older or newer) never count, and a
+      check seen only on other SHAs blocks.
+    Missing, malformed, divergent or legacy (revision-less) evidence is never success.
+    evidence = {issue: {'completed': True, 'state_type': 'completed', 'merged': True, 'revision': sha, 'merge_commit': sha?,
+                        'profile': <quality-policy profile>, 'gates': {gate: {'status': 'pass', 'revision': sha}}}}
+    ci = [{'name', 'status', 'at', 'sha'}]"""
     status = {r['id']: r['status'] for r in analysis['readiness']}
     profiles = json.loads((ROOT / 'contracts/quality-policy.json').read_text())['profiles']
     evidence = evidence or {}
     reasons = []
+    bound = immutable_revision(revision)
+    if revision is None: reasons.append('target revision not declared')
+    elif not bound: reasons.append('target revision is not an immutable full commit SHA')
     for i in required:
         if status.get(i) != 'closed': reasons.append(f'{i}: unknown issue' if i not in status else f'{i}: {status[i]}'); continue
         ev = evidence.get(i) or {}
-        if ev.get('completed') is not True: reasons.append(f'{i}: completion (not cancellation) not evidenced')
+        canceled = ev.get('canceled') is True or ev.get('state_type', 'completed') != 'completed'
+        if canceled: reasons.append(f'{i}: issue canceled, not completed')
+        elif ev.get('completed') is not True: reasons.append(f'{i}: completion (not cancellation) not evidenced')
         if ev.get('merged') is not True: reasons.append(f'{i}: merge not evidenced')
+        if 'merge_commit' in ev and not immutable_revision(ev['merge_commit']): reasons.append(f'{i}: merge commit is not a full SHA')
+        if ev.get('revision') is None: reasons.append(f'{i}: evidence not bound to a revision')
+        elif bound and ev['revision'] != revision: reasons.append(f'{i}: evidence revision {ev["revision"]} differs from target')
         if ev.get('profile') not in profiles: reasons.append(f'{i}: quality profile not declared'); continue
-        reasons += [f'{i}: gate {g} not passed' for g in profiles[ev['profile']] if (ev.get('gates') or {}).get(g) != 'pass']
-    latest = {c['name']: c['status'] for c in sorted(ci, key=lambda c: c['at'])}
-    if not latest: reasons.append('no CI results')
-    reasons += [f'ci {n}: {v}' for n, v in sorted(latest.items()) if v != 'pass']
+        gates = ev.get('gates') if isinstance(ev.get('gates'), dict) else {}
+        for g in profiles[ev['profile']]:
+            st, rev = _gate(gates.get(g))
+            if st != 'pass': reasons.append(f'{i}: gate {g} not passed')
+            elif rev is None: reasons.append(f'{i}: gate {g} not bound to a revision')
+            elif bound and rev != revision: reasons.append(f'{i}: gate {g} passed on another revision')
+    runs = sorted(ci, key=lambda c: c['at'])
+    if not runs: reasons.append('no CI results')
+    on_target = {c['name']: c['status'] for c in runs if bound and c.get('sha') == revision}
+    for n in sorted({c['name'] for c in runs}):
+        if n not in on_target: reasons.append(f'ci {n}: no run on target revision')
+        elif on_target[n] != 'pass': reasons.append(f'ci {n}: {on_target[n]}')
     if not required: reasons.append('no required issues declared')
-    return {'ready': not reasons, 'reasons': reasons}
+    return {'ready': not reasons, 'revision': revision, 'reasons': reasons}
 
 
 def parallel_opportunities(analysis):
@@ -75,13 +111,13 @@ def recommend(analysis):
     return out
 
 
-def health_report(analysis, ci=(), release_required=(), evidence=None):
+def health_report(analysis, ci=(), release_required=(), evidence=None, revision=None):
     alerts = ([{'kind': 'blocked', 'subject': b['id'], 'detail': b['reasons']} for b in blocked(analysis)]
               + [{'kind': 'divergence:' + f['kind'], 'subject': f.get('issue') or f.get('pr') or '?', 'detail': [f['severity']]} for f in analysis['reconciliation']['findings']]
               + [{'kind': r['kind'], 'subject': r['name'], 'detail': []} for r in regressions(ci)]
               + [{'kind': 'dependency_cycle', 'subject': ','.join(c), 'detail': []} for c in analysis['graph']['cycles']])
     return {'alerts': alerts, 'counts': analysis['counts'], 'reconciliation_counts': analysis['reconciliation']['counts'],
-            'release': release_readiness(analysis, release_required, ci, evidence),
+            'release': release_readiness(analysis, release_required, ci, evidence, revision),
             'next_missions': [{'id': r['id'], 'rank': r['rank']} for r in analysis['prioritization']['ranking'][:3]],
             'parallel': parallel_opportunities(analysis), 'unconfirmed_dependency_hypotheses': len(analysis['graph']['hypotheses']),
             'recommendations': recommend(analysis), 'read_only': True}
@@ -110,8 +146,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('analysis', help='JSON produced by `jarvis_intel.py analyze`')
     ap.add_argument('--ci'); ap.add_argument('--release-required', action='append', default=[]); ap.add_argument('--seen')
+    ap.add_argument('--evidence', help='JSON {issue: evidence} (see release_readiness)')
+    ap.add_argument('--revision', help='immutable target revision (full commit SHA) all release evidence must be bound to')
     a = ap.parse_args()
-    rep = health_report(json.loads(Path(a.analysis).read_text()), json.loads(Path(a.ci).read_text()) if a.ci else (), a.release_required)
+    load = lambda f: json.loads(Path(f).read_text()) if f else None
+    rep = health_report(load(a.analysis), load(a.ci) or (), a.release_required, load(a.evidence), a.revision)
     if a.seen: rep['alerts'] = new_alerts(rep['alerts'], a.seen)
     print(json.dumps(rep, indent=2))
 
