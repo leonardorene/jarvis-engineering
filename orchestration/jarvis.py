@@ -297,7 +297,7 @@ def main(argv=None):
     elif a.cmd == 'rollback': out = rollback(a.target)
     else: out = verify_install(a.target)
     print(json.dumps(out, indent=2))
-    return 0 if out.get('ok', True) is not False else 1
+    return 0 if not isinstance(out, dict) or out.get('ok', True) is not False else 1  # routing-history returns a list
 
 
 if __name__ == '__main__': sys.exit(main())
