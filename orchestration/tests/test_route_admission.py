@@ -26,7 +26,7 @@ class AdmissionTests(unittest.TestCase):
         self.context = {'version': '1.0', 'task_id': self.mission['mission_id'], 'mission_digest': providers.mission_digest(self.mission),
                         'required_capabilities': ['code_edit'], 'ownership': {**stamp, 'claims': []},
                         'candidates': [{**stamp, 'provider': r['provider'], 'model': r['models'][0]['model'], 'agent': r['provider'],
-                                        'capabilities': {'code_edit': True}, 'workspace': {'authorized': True, 'permissions': True, 'scopes': self.mission['scope']}}
+                                        'capabilities': {'code_edit': True}, 'workspace': {'authorized': True, 'permissions': ['read', 'write'], 'scopes': self.mission['scope'], 'worktree': '/wt/' + r['provider']}}
                                        for r in self.records]}
 
     def run_route(self):
