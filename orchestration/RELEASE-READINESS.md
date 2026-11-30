@@ -11,7 +11,7 @@ gh pr list --json …,mergeCommit   (adapters.PR_FIELDS)
   -> jarvis_intel.py snapshot --prs REPO=FILE --repositories REPOS.json
   -> jarvis_intel.py analyze       analysis.snapshot_digest = contracts.snapshot_digest(snapshot)
   -> proactive.py --snapshot SNAPSHOT.json …   recomputes the digest and requires equality
-  -> git -C repositories[repo].path cat-file / merge-base --is-ancestor   (read-only)
+  -> git -C repositories[repo].path cat-file -t (exact type commit) / merge-base --is-ancestor   (read-only)
 ```
 `snapshot_digest` is `sha256:` over canonical JSON (sorted keys, no whitespace, UTF-8, no NaN). Formatting and key order do not change it. Any change to the content does, including `acquired_at`. Two different snapshots with the same `acquired_at`, or with none, are therefore told apart. An analysis without a digest (produced before this change) must be re-run.
 
@@ -38,14 +38,16 @@ Caller booleans such as `completed: true` or `merged: true` are not evidence. Th
   The assessment is also **recomputed from the digest-verified snapshot** (`pipeline.assess_all`). Its gates are always required, and an analysis or mission whose gate set differs from the recomputed one is rejected. An edited analysis therefore cannot drop a gate.
 
   Each gate must be `pass` at the target revision. A gate that passed on another revision, a bare `"pass"` string (legacy) or a missing gate blocks. An issue without an assessment blocks, and so does an unknown canonical or declared profile.
+- **Shape:** the presented snapshot must be in canonical normalized form (see the shape rules in PROVENANCE-MATRIX.md). Otherwise nothing is read from it.
 - **Uniqueness:** the presented snapshot must hold one record per issue id (case-insensitive) and one per `(repo, number)` pull request. A duplicate blocks before any completion or merge decision, even when the digest matches, because a last-record-wins lookup could pick the favourable record.
 - **Completion and merge:** the issue blocks when any of these holds:
   - the snapshot digest differs, or the issue is not `completed`;
-  - there is no merged linked PR;
+  - no merged PR **explicitly closes** the issue (`closes`: a PR body line starting with `Closes/Fixes/Resolves <ID>`). Title, branch and casual mentions (`issue_refs`) are not evidence;
+  - the target or a merge commit is not exactly a `commit` object (an annotated tag, tree or blob is rejected);
   - a merged PR has no full-SHA `merge_commit` or no repository path;
   - the target revision is absent from the repository;
   - the merge commit is not contained in the target.
-- **CI timestamps:** `at` is parsed into UTC. Accepted forms are ISO-8601 **with** an offset (`Z` or `±hh:mm`) or a number. A number is legacy and is read as UTC epoch seconds, on the same axis as strings. Naive local times, unparseable strings, booleans, NaN and infinities are rejected. Order is chronological, never lexicographic. Two runs of one check on the target at the same instant with different verdicts are ambiguous and block.
+- **CI timestamps:** `at` is parsed into UTC. Accepted forms are ISO-8601 **with** an offset (`Z` or `±hh:mm`) or a number. A number is legacy and is read as UTC epoch seconds, on the same axis as strings. Naive local times, unparseable strings, booleans, NaN, infinities and out-of-range values (overflow) are rejected. Order is chronological, never lexicographic. Two runs of one check on the target at the same instant with different verdicts are ambiguous and block.
 - **CI checks:** `required_checks` must be an explicit, non-empty list. For each required check, the latest run on the target SHA must pass. Runs on other SHAs never count. A non-required check whose latest run on the target failed also blocks. `regressions` skips malformed runs instead of crashing.
 
 ## Remaining trust gaps (fail closed, not inferred)

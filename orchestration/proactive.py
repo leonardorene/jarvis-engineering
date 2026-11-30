@@ -28,12 +28,16 @@ def ci_time(at):
     +hh:mm): a naive local time cannot be ordered against other runs. Numbers (legacy fixtures) are read as UTC epoch seconds;
     booleans, NaN and infinities are rejected."""
     if isinstance(at, bool): return None
-    if isinstance(at, (int, float)): return float(at) if math.isfinite(at) else None
-    if not isinstance(at, str): return None
-    try: t = datetime.fromisoformat(at.strip())
-    except ValueError: return None
-    if t.tzinfo is None or t.utcoffset() is None: return None
-    return t.astimezone(timezone.utc).timestamp()
+    try:
+        if isinstance(at, (int, float)):
+            v = float(at)  # OverflowError for huge ints
+            return v if math.isfinite(v) else None
+        if not isinstance(at, str): return None
+        t = datetime.fromisoformat(at.strip())
+        if t.tzinfo is None or t.utcoffset() is None: return None
+        return t.astimezone(timezone.utc).timestamp()  # extreme dates/offsets can overflow here
+    except (ValueError, OverflowError, OSError):
+        return None
 
 
 def _ci_runs(ci):
@@ -79,6 +83,25 @@ def _git(path, *args):
     except (OSError, subprocess.SubprocessError): return None
 
 
+def _object_type(path, oid):
+    """Exact type of object `oid` (no dereference: an annotated tag stays 'tag'), or None if absent / git unavailable."""
+    try: r = subprocess.run(['git', '-C', str(path), 'cat-file', '-t', oid], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError): return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _pr_shape(pr):
+    """Reason when a snapshot PR record is not in canonical form, else None. Links are only read from canonical records."""
+    if not isinstance(pr, dict): return 'pull request record is not an object'
+    if not isinstance(pr.get('repo'), str) or not pr['repo']: return 'pull request without a repo'
+    if not isinstance(pr.get('number'), int) or isinstance(pr.get('number'), bool) or pr['number'] <= 0: return f"PR {pr['repo']}#{pr.get('number')!r}: number is not a positive integer"
+    for k in ('issue_refs', 'closes'):
+        v = pr.get(k)
+        if v is not None and not (isinstance(v, list) and all(isinstance(x, str) and contracts.ISSUE_ID_RE.fullmatch(x) for x in v)):
+            return f"PR {pr['repo']}#{pr['number']}: {k} is not a list of canonical issue ids"
+    return None
+
+
 ASSESSMENT_KEYS = ('gates', 'profile_gates', 'spec_required_gates')
 
 
@@ -118,6 +141,26 @@ def canonical_gates(analysis, issue, profile, profiles, recomputed=None):
     return gates, reasons
 
 
+def snapshot_shape(snapshot):
+    """Reasons when the snapshot is not in the canonical normalized form (`intel.contracts.build_snapshot`). Nothing is read from a
+    non-canonical snapshot: wrong types could otherwise raise, or match by substring/dict membership and link the wrong issue."""
+    out = []
+    issues, prs, repos = snapshot.get('issues'), snapshot.get('pull_requests'), snapshot.get('repositories')
+    if not isinstance(issues, list): out.append('snapshot issues is not a list')
+    else:
+        for n, i in enumerate(issues):
+            if not (isinstance(i, dict) and isinstance(i.get('id'), str) and i['id']): out.append(f'snapshot issue {n}: id is not a string'); break
+            if i.get('state_type') is not None and not isinstance(i['state_type'], str): out.append(f"snapshot issue {i['id']}: state_type is not a string"); break
+    if not isinstance(prs, list): out.append('snapshot pull_requests is not a list')
+    else:
+        bad = next((w for w in map(_pr_shape, prs) if w), None)
+        if bad: out.append(f'snapshot pull request malformed: {bad}')
+    if repos is not None and not (isinstance(repos, dict) and all(isinstance(k, str) and isinstance(v, dict) and isinstance(v.get('path'), (str, type(None)))
+                                                               for k, v in repos.items())):
+        out.append('snapshot repositories is not {name: {path: str}}')
+    return out
+
+
 def snapshot_uniqueness(snapshot):
     """Reasons when the snapshot holds two records for one issue id or one (repo, number) PR: a last-record-wins dict could then
     pick the favourable one (e.g. canceled + completed). Ids compare case-insensitively, PR numbers as text."""
@@ -144,9 +187,14 @@ def _provenance(issue, snapshot, revision, bound):
     reasons = []
     if si.get('state_type') == 'canceled': reasons.append(f'{issue}: issue canceled, not completed')
     elif si.get('state_type') != 'completed': reasons.append(f'{issue}: snapshot state {si.get("state_type")!r} is not completed')
-    linked = [p for p in snapshot.get('pull_requests') or [] if isinstance(p, dict) and issue in (p.get('issue_refs') or [])]
+    prs = snapshot.get('pull_requests') or []
+    # shape already enforced by snapshot_shape before this point
+    # only an explicit closing link counts; issue_refs (title/branch/body mentions) is discovery, not evidence
+    linked = [p for p in prs if issue.upper() in (p.get('closes') or [])]
     merged = [p for p in linked if p.get('state') == 'merged']
-    if not merged: return reasons + [f'{issue}: no merged pull request linked in snapshot']
+    if not merged:
+        mentioned = any(issue.upper() in (p.get('issue_refs') or []) and p.get('state') == 'merged' for p in prs)
+        return reasons + [f'{issue}: no merged pull request explicitly closes it' + (' (only mentioned)' if mentioned else '')]
     repos = snapshot.get('repositories') or {}
     for p in merged:
         ref = f"{issue}: PR {p.get('repo')}#{p.get('number')}"
@@ -155,7 +203,11 @@ def _provenance(issue, snapshot, revision, bound):
         path = (repos.get(p.get('repo')) or {}).get('path')
         if not path: reasons.append(f'{ref}: repository path not in snapshot, merge ancestry not verifiable'); continue
         if not bound: continue
-        if _git(path, 'cat-file', '-e', f'{revision}^{{commit}}') != 0: reasons.append(f'{ref}: target revision not found in {p.get("repo")}'); continue
+        rt = _object_type(path, revision)
+        if rt is None: reasons.append(f'{ref}: target revision not found in {p.get("repo")}'); continue
+        if rt != 'commit': reasons.append(f'{ref}: target revision is a {rt}, not a commit'); continue
+        mt = _object_type(path, mc)
+        if mt is not None and mt != 'commit': reasons.append(f'{ref}: merge commit {mc} is a {mt}, not a commit'); continue
         code = _git(path, 'merge-base', '--is-ancestor', mc, revision)
         if code == 1: reasons.append(f'{ref}: merge commit {mc} not contained in target revision')
         elif code != 0: reasons.append(f'{ref}: merge ancestry check failed')
@@ -191,8 +243,8 @@ def release_readiness(analysis, required, ci=(), evidence=None, revision=None, s
         elif actual != expected: reasons.append('snapshot digest differs from the one the analysis consumed'); snapshot = None
     recomputed = None
     if snapshot is not None:
-        dup = snapshot_uniqueness(snapshot)
-        if dup: reasons += dup; snapshot = None  # ambiguous snapshot: no completion/merge decision is taken from it
+        bad = snapshot_shape(snapshot) or snapshot_uniqueness(snapshot)
+        if bad: reasons += bad; snapshot = None  # malformed or ambiguous snapshot: no completion/merge/gate decision is taken from it
     if snapshot is not None:
         try: recomputed = pipeline.assess_all(snapshot['issues'])
         except (KeyError, TypeError, AttributeError, ValueError): reasons.append('snapshot issues malformed, gates not recomputable'); snapshot = None

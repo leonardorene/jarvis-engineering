@@ -153,7 +153,7 @@ class ReleaseRevisionBindingTests(GitRepoCase):
 
     def test_canonical_gates_include_spec_profiles_and_mission(self):
         self.i = 'SNL-1'  # spec requires e2e on top of the service_logic profile
-        self.snap['pull_requests'].append({**self.pr, 'number': 99, 'issue_refs': ['SNL-1']})
+        self.snap['pull_requests'].append({**self.pr, 'number': 99, 'issue_refs': ['SNL-1'], 'closes': ['SNL-1']})
         unit = {'status': 'pass', 'revision': self.T}
         self.assertEqual(self.run_(ev={'gates': {'unit': unit}})['reasons'], ['SNL-1: gate e2e not passed'])
         self.assertTrue(self.run_(ev={'gates': {'unit': unit, 'e2e': unit}})['ready'])

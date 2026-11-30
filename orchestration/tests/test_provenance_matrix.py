@@ -175,7 +175,7 @@ class ProvenanceMatrix(unittest.TestCase):
 
     def test_M3_spec_required_gate_from_tracker(self):
         self.c.required = ['SNL-1']  # its spec requires e2e; give it a merged PR so only gates are under test
-        self.c.prs.append({**self.c.raw_pr(12), 'number': 99, 'title': 'SNL-1 fix', 'body': 'SNL-1', 'mergeCommit': {'oid': self.merge}})
+        self.c.prs.append({**self.c.raw_pr(12), 'number': 99, 'title': 'SNL-1 fix', 'body': 'Resolves SNL-1', 'mergeCommit': {'oid': self.merge}})
         self.c.evidence = {'SNL-1': {'gates': {'unit': {'status': 'pass', 'revision': self.target}}}}
         self.blocked('SNL-1: gate e2e not passed')
         self.c.evidence['SNL-1']['gates']['e2e'] = {'status': 'pass', 'revision': self.target}
@@ -199,11 +199,11 @@ class ProvenanceMatrix(unittest.TestCase):
 
     # ---- P: pull request / merge ---------------------------------------------------------------------------------------------
     def test_P1_pr_not_merged(self):
-        self.c.raw_pr(12)['state'] = 'OPEN'; self.blocked(f'{ISSUE}: no merged pull request linked in snapshot')
+        self.c.raw_pr(12)['state'] = 'OPEN'; self.blocked(f'{ISSUE}: no merged pull request explicitly closes it')
 
     def test_P2_pr_links_another_issue(self):
         pr = self.c.raw_pr(12); pr.update(title='SNL-11 wallet screen', body='SNL-11', headRefName='codex/snl-11')
-        self.blocked(f'{ISSUE}: no merged pull request linked in snapshot')
+        self.blocked(f'{ISSUE}: no merged pull request explicitly closes it')
 
     def test_P3_export_without_merge_commit(self):
         del self.c.raw_pr(12)['mergeCommit']; self.blocked(f'{ISSUE}: PR o/r#12: merge commit not in snapshot as a full SHA')
@@ -278,6 +278,14 @@ class ProvenanceMatrix(unittest.TestCase):
         self.c.ci.append({'name': 'docs', 'status': 'fail', 'at': '2026-11-30T12:05:00Z', 'sha': self.target})
         self.blocked('ci docs (not required): fail')
 
+    def test_C11_out_of_range_timestamps(self):
+        for at in (10 ** 400, -10 ** 400, '9999-12-31T23:59:59-23:59', '0001-01-01T00:00:00+23:59', 1e308 * 10):
+            with self.subTest(at=str(at)[:30]):
+                self.c.ci[1]['at'] = at
+                self.blocked('ci entry 1: timestamp invalid or without UTC offset')
+                self.assertEqual(p.regressions(self.c.ci), [])
+                self.assertFalse(p.health_report(self.c.build()[1], self.c.ci)['release']['ready'])
+
     def test_C10_ci_absent_or_malformed(self):
         self.c.ci = []; self.blocked('no CI results')
         self.c.ci = {'unit': 'pass'}; self.blocked('ci: history is not a list')
@@ -307,7 +315,7 @@ class ProvenanceMatrix(unittest.TestCase):
         self.c.raw_issue(ISSUE)['statusType'] = 'started'; self.c.raw_pr(12)['state'] = 'OPEN'
         self.c.after_analysis = lambda a: next(r for r in a['readiness'] if r['id'] == ISSUE).update(status='closed')
         self.c.evidence[ISSUE].update(completed=True, merged=True, revision=self.target)
-        self.blocked(f"{ISSUE}: snapshot state 'started' is not completed", f'{ISSUE}: no merged pull request linked in snapshot')
+        self.blocked(f"{ISSUE}: snapshot state 'started' is not completed", f'{ISSUE}: no merged pull request explicitly closes it')
 
     # ---- U: record uniqueness in the (digest-matching) snapshot -------------------------------------------------------------
     def test_U1_duplicate_issue_canceled_then_completed(self):
@@ -332,13 +340,96 @@ class ProvenanceMatrix(unittest.TestCase):
         snap['pull_requests'].append({**next(x for x in snap['pull_requests'] if x['number'] == 12), 'number': '12', 'state': 'closed'})
         a = json.loads(json.dumps(pipeline.analyze(snap, adapters.load_json(FX / 'context.json'))))
         r = p.release_readiness(a, [ISSUE], self.c.ci, self.c.evidence, self.target, snap, self.c.required_checks)
-        self.assertFalse(r['ready']); self.assertIn('snapshot has duplicate pull request o/r#12', r['reasons'])
+        self.assertFalse(r['ready']); self.assertIn("snapshot pull request malformed: PR o/r#'12': number is not a positive integer", r['reasons'])
+        self.assertEqual(p.snapshot_uniqueness(snap), ['snapshot has duplicate pull request o/r#12'])  # also a duplicate by text
 
     def test_U6_same_number_in_other_repo_is_distinct(self):
         snap, a = self.c.build()
         other = copy.deepcopy(snap); other['pull_requests'].append({**next(x for x in snap['pull_requests'] if x['number'] == 12), 'repo': 'o/other'})
         self.assertEqual(p.snapshot_uniqueness(other), [])
         self.assertEqual(p.snapshot_uniqueness(snap), [])
+
+    # ---- L: explicit implementation link (PR -> issue) --------------------------------------------------------------------------
+    def link_body(self, body, title='Wallet screen', branch='codex/wallet'):
+        self.c.raw_pr(12).update(body=body, title=title, headRefName=branch)
+
+    def test_L1_casual_negative_mention_is_not_a_link(self):
+        self.link_body('Does not implement SNL-12')
+        self.blocked(f'{ISSUE}: no merged pull request explicitly closes it (only mentioned)')
+
+    def test_L2_keyword_mid_sentence_is_not_a_link(self):
+        self.link_body('This does not fix SNL-12; see follow-up.')
+        self.blocked(f'{ISSUE}: no merged pull request explicitly closes it (only mentioned)')
+
+    def test_L3_title_or_branch_reference_is_not_a_link(self):
+        self.link_body('Wallet work', title='SNL-12 wallet screen', branch='codex/snl-12-wallet')
+        self.blocked(f'{ISSUE}: no merged pull request explicitly closes it (only mentioned)')
+
+    def test_L4_closing_a_longer_id_does_not_link_its_prefix(self):
+        self.link_body('Closes SNL-123')
+        r = self.blocked(f'{ISSUE}: no merged pull request explicitly closes it')
+        self.assertEqual(contracts.closes_refs('Closes SNL-123'), ['SNL-123'])
+
+    def test_L5_explicit_closing_forms_link(self):
+        for body in ('Closes SNL-12', 'fixes: SNL-13, SNL-12', '- Resolved SNL-12 and SNL-13', '> FIXED SNL-12'):
+            self.link_body(body); self.assertTrue(self.c.run()['ready'], body)
+        self.assertEqual(contracts.closes_refs('Closes SNL-12\nDoes not fix SNL-13'), ['SNL-12'])
+
+    # ---- T: object types ------------------------------------------------------------------------------------------------------------
+    def test_T1_target_is_annotated_tag(self):
+        git(self.repo, 'tag', '-a', '-f', 'rel-target', self.target, '-m', 'release')
+        tag = git(self.repo, 'rev-parse', 'rel-target')
+        self.assertNotEqual(tag, self.target)
+        self.rebind(tag); self.blocked(f'{ISSUE}: PR o/r#12: target revision is a tag, not a commit')
+
+    def test_T2_merge_commit_is_annotated_tag(self):
+        git(self.repo, 'tag', '-a', '-f', 'merge-tag', self.merge, '-m', 'merge')
+        tag = git(self.repo, 'rev-parse', 'merge-tag')
+        self.c.raw_pr(12)['mergeCommit'] = {'oid': tag}
+        self.blocked(f'{ISSUE}: PR o/r#12: merge commit {tag} is a tag, not a commit')
+
+    def test_T3_target_is_a_tree(self):
+        tree = git(self.repo, 'rev-parse', self.target + '^{tree}')
+        self.rebind(tree); self.blocked(f'{ISSUE}: PR o/r#12: target revision is a tree, not a commit')
+
+    # ---- F: canonical snapshot shape (one class: wrong types never raise and never link) ----------------------------------------
+    def shaped(self, mutate):
+        """Analyse a hand-mutated snapshot so the digest matches; only the shape guard stands between it and a decision."""
+        snap, _ = self.c.build(); mutate(snap)
+        try: a = json.loads(json.dumps(pipeline.analyze(snap, adapters.load_json(FX / 'context.json'))))
+        except Exception: _, a = self.c.build(); a = {**a, 'snapshot_digest': contracts.snapshot_digest(snap)}  # analyze itself rejects it
+        return p.release_readiness(a, [ISSUE], self.c.ci, self.c.evidence, self.target, snap, self.c.required_checks)
+
+    def test_F1_malformed_pr_and_issue_records(self):
+        def pr(s): return next(x for x in s['pull_requests'] if x['number'] == 12)
+        def issue(s): return next(x for x in s['issues'] if x['id'] == ISSUE)
+        cases = {
+            'repo list': lambda s: pr(s).update(repo=['o/r']),
+            'repo empty': lambda s: pr(s).update(repo=''),
+            'number dict': lambda s: pr(s).update(number={}),
+            'number bool': lambda s: pr(s).update(number=True),
+            'number zero': lambda s: pr(s).update(number=0),
+            'issue_refs dict': lambda s: pr(s).update(issue_refs={'SNL-12': 1}),
+            'issue_refs string': lambda s: pr(s).update(issue_refs='SNL-123'),
+            'closes dict': lambda s: pr(s).update(closes={'SNL-12': 1}),
+            'closes string': lambda s: pr(s).update(closes='SNL-123'),
+            'closes lower-case id': lambda s: pr(s).update(closes=['snl-12']),
+            'pr not object': lambda s: s['pull_requests'].append('SNL-12'),
+            'prs dict': lambda s: s.update(pull_requests={'12': 'merged'}),
+            'issue id int': lambda s: issue(s).update(id=12),
+            'issue state list': lambda s: issue(s).update(state_type=['completed']),
+            'issues string': lambda s: s.update(issues='SNL-12'),
+            'repositories list': lambda s: s.update(repositories=[str(self.repo)]),
+            'repository path list': lambda s: s.update(repositories={'o/r': {'path': [str(self.repo)]}}),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name):
+                r = self.shaped(mutate)  # must not raise
+                self.assertFalse(r['ready'], name)
+                self.assertTrue(any(x.startswith('snapshot ') for x in r['reasons']), (name, r['reasons']))
+
+    def test_F2_canonical_snapshot_passes_shape(self):
+        snap, _ = self.c.build(); self.assertEqual(p.snapshot_shape(snap), [])
 
     # ---- X: robustness -----------------------------------------------------------------------------------------------------------
     def test_X1_malformed_inputs_never_raise(self):
