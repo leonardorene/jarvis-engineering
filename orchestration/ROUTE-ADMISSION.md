@@ -125,6 +125,23 @@ Other gaps:
 
 All of these are fixed in the commits after `25c8e19`.
 
+## Semantics confirmed before approval
+- **Claim-owner identity is not trustworthy.** Both `ownership.claims[].agent` and the candidate's `agent` come from the same unauthenticated context. A candidate that declares the claim holder's `agent` is treated as that owner, and the claim is skipped (`providers.admission`, `if claim['agent'] == agent: continue`). Only an authenticated agent identity, such as a host-signed claim registry, would close this, and that is out of v1.0 scope. Treat ownership admission as a consistency check against honest declarations, not as an access control.
+- **Temporal validity of telemetry:** all times must be timezone-aware, and a naive or malformed time defers.
+  - Context observations, plus provider `availability` and `quota`: fresh while `checked_at <= now < valid_until`. Provider entries must also have origin `telemetry_fresh`, so `cached` and `operator_observed` defer.
+  - Provider `auth`: origin `telemetry_fresh`, `checked_at <= now`, and age `now - checked_at` no greater than the quota observation's own window (`valid_until - checked_at`).
+  - No absolute maximum age exists. Validity is declared by the observer, so "fresh" means unexpired, not recent.
+
+## CLI migration (legacy → v1.0)
+| Legacy call | v1.0 behaviour | Migrate to |
+|---|---|---|
+| `jarvis route REG --complexity low` | argparse exit 2 (unknown argument) | `jarvis route REG --mission MISSION.json --context CONTEXT.json`. The tier comes from the mission's complexity |
+| `jarvis route REG --mission <ID>` | ID read as a file path → exit 0, `defer`, `mission unreadable: FileNotFoundError`, no event | `--mission MISSION.json`, plus `--event-mission <ID>` to record `routing.decided` (it must equal `mission_id`) |
+| `jarvis.route(recs, 'low')` (Python) | always `defer` (no mission or context) | `jarvis.route(recs, mission=..., context=...)`, or `providers.select(recs, complexity)` for provider-health-only selection |
+| `jarvis route REG` with an invalid registry | unchanged: `invalid_registry`, exit 1, no event | — |
+
+The context's `mission_digest` is `providers.mission_digest(mission)`. Recompute it after any mission edit, or the route defers.
+
 ## Limits (not inferred)
 - **"Fresh" means not expired, not recent.** An observation is accepted while `checked_at <= now < valid_until`, whatever its age. There is no `max_observation_age`, so a year-old context observation valid for another year is admitted. Likewise, auth age is bounded only by the quota's own freshness window, which a long quota window inflates.
 - **Agent spoofing bypasses ownership.** Claims by the candidate's own `agent` are not conflicts, and the context is unauthenticated. Setting the candidate's `agent` to the claim holder therefore defeats the ownership check. Only an authenticated agent identity would close this.
@@ -135,4 +152,3 @@ All of these are fixed in the commits after `25c8e19`.
 - The context is operator input and is not authenticated. Agents, capabilities, permissions and claims are declarations. Admission proves they are consistent with the mission and fresh, not that they are true.
 - Independent review roles (`mission.roles` reviewer `independent_of`) are not enforced here, because admission selects one executor.
 - Conservation mode (operator-observed quota) is never admitted by `jarvis route`. It remains `providers.select(..., operator_authorized=True)`.
-- `INTEGRATION.md` and `FINAL-RC.md` still describe the earlier provider-only gate. They are outside this increment's write scope and are left for the coordinator.
