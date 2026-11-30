@@ -11,7 +11,7 @@ import subprocess
 from intel.contracts import normalize_pr
 
 GH_ALLOWED = {('pr', 'list'), ('pr', 'view')}
-PR_FIELDS = 'number,title,state,isDraft,headRefName,body,url,statusCheckRollup,mergedAt'
+PR_FIELDS = 'number,title,state,isDraft,headRefName,body,url,statusCheckRollup,mergedAt,mergeCommit'
 
 
 class ReadOnlyViolation(Exception):

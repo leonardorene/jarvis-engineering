@@ -1,5 +1,5 @@
 """Deterministic analysis over a normalized snapshot. No I/O, no network, no external writes."""
-from intel import graph, planner, prioritize, readiness, reconcile, risk
+from intel import contracts, graph, planner, prioritize, readiness, reconcile, risk
 
 
 def collected_sources(snapshot):
@@ -8,13 +8,20 @@ def collected_sources(snapshot):
     return {'github': bool((s.get('github') or {}).get('repos')) and not (s.get('github') or {}).get('truncated'), 'executions': 'executions' in s}
 
 
+def assess_all(issues, report=None):
+    """Risk/quality assessment of every issue; deterministic from the issues alone (release readiness recomputes it)."""
+    ib = {i['id']: i for i in issues}
+    report = report or graph.analyze(issues)
+    open_deps = lambda i: sum(1 for d in report['deps'].get(i['id'], []) if ib.get(d, {}).get('state_type') not in graph.DONE)
+    return {i['id']: risk.assess(i, open_deps(i)) for i in issues}
+
+
 def analyze(snapshot, ctx=None, registry=None, now=None, known_benefit=None):
     ctx = ctx or {}
     issues = snapshot['issues']
     ib = {i['id']: i for i in issues}
     report = graph.analyze(issues)
-    open_deps = lambda i: sum(1 for d in report['deps'].get(i['id'], []) if ib.get(d, {}).get('state_type') not in graph.DONE)
-    assessments = {i['id']: risk.assess(i, open_deps(i)) for i in issues}
+    assessments = assess_all(issues, report)
     records = [readiness.classify(i, ib, report, ctx, assessments[i['id']]['gates'], snapshot['pull_requests']) for i in issues]
     rec_by = {r['id']: r for r in records}
     ranking = prioritize.prioritize(issues, records, assessments, report, known_benefit)
@@ -23,7 +30,7 @@ def analyze(snapshot, ctx=None, registry=None, now=None, known_benefit=None):
     counts = {}
     for r in records: counts[r['status']] = counts.get(r['status'], 0) + 1
     return {'schema_version': '1.0', 'mode': 'read-only', 'external_changes': 'none', 'sources': snapshot['sources'],
-            'acquired_at': snapshot['acquired_at'], 'counts': counts,
+            'acquired_at': snapshot['acquired_at'], 'snapshot_digest': contracts.snapshot_digest(snapshot), 'counts': counts,
             'graph': {k: report[k] for k in ('explicit', 'hypotheses', 'cycles', 'order', 'excluded_from_order', 'unresolved_refs', 'scope_conflicts')},
             'assessments': assessments, 'readiness': records, 'prioritization': ranking,
             'reconciliation': reconcile.reconcile(issues, snapshot['pull_requests'], snapshot['executions'], collected_sources(snapshot)),
