@@ -3,6 +3,8 @@
 `proactive.release_readiness(analysis, required, ci, evidence, revision, snapshot, required_checks)` reports `ready: true` only when every piece of release evidence is bound to **one immutable target revision** and to **the exact snapshot the analysis consumed**. Missing, malformed, divergent or legacy input fails closed with a reason. It never raises. The CLI prints `ready: false` and exits 1 when the analysis itself is unusable.
 
 ## Provenance chain
+Invariants, negative tests and their status are in [PROVENANCE-MATRIX.md](PROVENANCE-MATRIX.md).
+
 ```
 gh pr list --json …,mergeCommit   (adapters.PR_FIELDS)
   -> contracts.normalize_pr        merge_commit = mergeCommit.oid (lowercased; None when absent)
@@ -32,6 +34,8 @@ Caller booleans such as `completed: true` or `merged: true` are not evidence. Th
   - the assessment's `gates`, `profile_gates` and `spec_required_gates`, plus the gates of every profile in `risk.profiles`;
   - the mission's `quality_gates.gates` and `spec_required_gates`, plus the gates of every profile in `quality_gates.profiles`;
   - the gates of the declared `profile`.
+
+  The assessment is also **recomputed from the digest-verified snapshot** (`pipeline.assess_all`). Its gates are always required, and an analysis or mission whose gate set differs from the recomputed one is rejected. An edited analysis therefore cannot drop a gate.
 
   Each gate must be `pass` at the target revision. A gate that passed on another revision, a bare `"pass"` string (legacy) or a missing gate blocks. An issue without an assessment blocks, and so does an unknown canonical or declared profile.
 - **Completion and merge:** the issue blocks when any of these holds:

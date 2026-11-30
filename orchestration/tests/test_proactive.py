@@ -169,7 +169,7 @@ class ReleaseRevisionBindingTests(GitRepoCase):
             self.patch_a = lambda a, qg=qg: a['missions'].__setitem__('SNL-1', {'mission': {'quality_gates': qg}})
             self.assertIn(reason, self.run_(ev=both)['reasons'], qg)
         self.patch_a = lambda a: a['assessments']['SNL-1']['risk'].__setitem__('profiles', ['user_journey'])
-        self.assertEqual(self.run_(ev=both)['reasons'], ['SNL-1: gate integration not passed'])
+        self.assertEqual(self.run_(ev=both)['reasons'], ['SNL-1: analysis assessment differs from snapshot', 'SNL-1: gate integration not passed'])
         self.patch_a = lambda a: a['assessments'].pop('SNL-1')
         self.assertIn('SNL-1: no v0.5 assessment, canonical gates unknown', self.run_(ev=both)['reasons'])
 

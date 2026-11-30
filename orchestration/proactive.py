@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from efficiency import parallelism_advice
-from intel import contracts
+from intel import contracts, pipeline
 from validate import ROOT
 
 
@@ -79,14 +79,35 @@ def _git(path, *args):
     except (OSError, subprocess.SubprocessError): return None
 
 
-def canonical_gates(analysis, issue, profile, profiles):
+ASSESSMENT_KEYS = ('gates', 'profile_gates', 'spec_required_gates')
+
+
+def _gate_view(a):
+    """The gate-relevant part of an assessment, order-insensitive."""
+    return {**{k: sorted(a.get(k) or []) for k in ASSESSMENT_KEYS}, 'profiles': sorted((a.get('risk') or {}).get('profiles') or [])}
+
+
+def canonical_gates(analysis, issue, profile, profiles, recomputed=None):
     """Gates a release must see passed: the v0.5 assessment (risk profiles + spec-required + `gate:` labels), the mission plan when
-    one exists, and the declared effective profile. Returns (gates, reasons); without an assessment the set is unknown."""
+    one exists, and the declared effective profile. With `recomputed` (assessments re-derived from the digest-verified snapshot),
+    an analysis or mission whose gate set diverges from it is rejected, and the recomputed gates are always required, so an edited
+    analysis cannot drop a gate. Returns (gates, reasons); without an assessment the set is unknown."""
     a = (analysis.get('assessments') or {}).get(issue)
     if not isinstance(a, dict) or not isinstance(a.get('gates'), list): return set(), [f'{issue}: no v0.5 assessment, canonical gates unknown']
     gates, reasons = set(a['gates']) | set(a.get('profile_gates') or []) | set(a.get('spec_required_gates') or []), []
     mission = ((analysis.get('missions') or {}).get(issue) or {}).get('mission') or {}
     qg = mission.get('quality_gates') or {}
+    if recomputed is not None:
+        r = recomputed.get(issue)
+        if r is None: reasons.append(f'{issue}: not assessable from snapshot')
+        else:
+            truth = _gate_view(r)
+            if _gate_view(a) != truth: reasons.append(f'{issue}: analysis assessment differs from snapshot')
+            if qg and {'gates': sorted(qg.get('gates') or []), 'spec_required_gates': sorted(qg.get('spec_required_gates') or []),
+                       'profiles': sorted(qg.get('profiles') or [])} != {k: truth[k] for k in ('gates', 'spec_required_gates', 'profiles')}:
+                reasons.append(f'{issue}: mission quality gates differ from snapshot assessment')
+            gates |= {g for k in ASSESSMENT_KEYS for g in truth[k]}
+            a = {**a, 'risk': {**(a.get('risk') or {}), 'profiles': sorted(set(_gate_view(a)['profiles']) | set(truth['profiles']))}}
     gates |= set(qg.get('gates') or []) | set(qg.get('spec_required_gates') or [])
     for prof in sorted(set((a.get('risk') or {}).get('profiles') or []) | set(qg.get('profiles') or [])):  # canonical profiles
         if prof in profiles: gates |= set(profiles[prof])
@@ -151,6 +172,10 @@ def release_readiness(analysis, required, ci=(), evidence=None, revision=None, s
         except (TypeError, ValueError): actual = None
         if not isinstance(expected, str): reasons.append('analysis carries no snapshot digest (re-run analyze)'); snapshot = None
         elif actual != expected: reasons.append('snapshot digest differs from the one the analysis consumed'); snapshot = None
+    recomputed = None
+    if snapshot is not None:
+        try: recomputed = pipeline.assess_all(snapshot['issues'])
+        except (KeyError, TypeError, AttributeError, ValueError): reasons.append('snapshot issues malformed, gates not recomputable'); snapshot = None
     if evidence is not None and not isinstance(evidence, dict): reasons.append('evidence malformed'); evidence = {}
     evidence = evidence or {}
     if not isinstance(required, (list, tuple)) or not all(isinstance(i, str) for i in required): reasons.append('required issues malformed'); required = []
@@ -158,7 +183,7 @@ def release_readiness(analysis, required, ci=(), evidence=None, revision=None, s
         if status.get(i) != 'closed': reasons.append(f'{i}: unknown issue' if i not in status else f'{i}: {status[i]}'); continue
         if snapshot is not None: reasons += _provenance(i, snapshot, revision, bound)
         ev = evidence.get(i) if isinstance(evidence.get(i), dict) else {}
-        gates, why = canonical_gates(analysis, i, ev.get('profile'), profiles); reasons += why
+        gates, why = canonical_gates(analysis, i, ev.get('profile'), profiles, recomputed); reasons += why
         given = ev.get('gates') if isinstance(ev.get('gates'), dict) else {}
         for g in sorted(gates):
             st, rev = _gate(given.get(g))
