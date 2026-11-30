@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/jarvis/route-context/v1",
+  "title": "Jarvis route admission context v1 (operator-supplied, not authenticated)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "task_id", "mission_digest", "required_capabilities", "ownership", "candidates"],
+  "properties": {
+    "version": {"const": "1.0"},
+    "task_id": {"type": "string", "minLength": 1},
+    "mission_digest": {"type": "string", "minLength": 1},
+    "required_capabilities": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "ownership": {
+      "type": "object", "additionalProperties": false, "required": ["source_ref", "checked_at", "valid_until", "claims"],
+      "properties": {
+        "source_ref": {"type": "string", "minLength": 1},
+        "checked_at": {"type": "string", "format": "date-time"},
+        "valid_until": {"type": "string", "format": "date-time"},
+        "claims": {"type": "array", "items": {
+          "type": "object", "additionalProperties": false, "required": ["agent", "scope"],
+          "properties": {"agent": {"type": "string", "minLength": 1}, "scope": {"type": "string", "minLength": 1}, "worktree": {"type": "string", "minLength": 1}}
+        }}
+      }
+    },
+    "candidates": {"type": "array", "items": {
+      "type": "object", "additionalProperties": false,
+      "required": ["provider", "model", "agent", "source_ref", "checked_at", "valid_until", "capabilities", "workspace"],
+      "properties": {
+        "provider": {"type": "string", "minLength": 1},
+        "model": {"type": "string", "minLength": 1},
+        "agent": {"type": "string", "minLength": 1},
+        "source_ref": {"type": "string", "minLength": 1},
+        "checked_at": {"type": "string", "format": "date-time"},
+        "valid_until": {"type": "string", "format": "date-time"},
+        "capabilities": {"type": "object"},
+        "workspace": {
+          "type": "object", "additionalProperties": false, "required": ["authorized", "permissions", "scopes", "worktree"],
+          "properties": {
+            "authorized": {"type": "boolean"},
+            "permissions": {"type": "array", "items": {"enum": ["read", "write"]}},
+            "scopes": {"type": "array", "items": {"type": "string", "minLength": 1}},
+            "worktree": {"type": "string", "minLength": 1}
+          }
+        }
+      }
+    }}
+  }
+}

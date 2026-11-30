@@ -245,12 +245,14 @@ def _smoke_install(target):
     return ok and rollback(target)['current'] == '0.0.1' and verify_install(target)['ok'] and _installed_e2e(target)
 
 
-def route(recs, complexity):
-    """Admission gate: every record must pass the provider contract before selection; any invalid record blocks."""
+def route(recs, complexity=None, mission=None, context=None):
+    """Admission gate: every record must pass the provider contract before selection; any invalid record blocks. Selection is
+    `providers.admission` against the canonical mission and operator context; the tier comes from the mission's complexity, so
+    `complexity` is accepted only for call compatibility and ignored."""
     if not isinstance(recs, list) or not recs: return {'decision': 'invalid_registry', 'mode': None, 'candidate': None, 'errors': ['registry must be a non-empty list']}
     errors = [f'{r.get("provider", i) if isinstance(r, dict) else i}: {e}' for i, r in enumerate(recs) for e in (providers.check_record(r) if isinstance(r, dict) else ['record is not an object'])]
     if errors: return {'decision': 'invalid_registry', 'mode': None, 'candidate': None, 'errors': errors}
-    return providers.select(recs, complexity)
+    return providers.admission(recs, mission, context)
 
 
 def main(argv=None):
@@ -265,7 +267,7 @@ def main(argv=None):
     m = sub.add_parser('mission'); m.add_argument('mission')
     h = sub.add_parser('health'); h.add_argument('analysis', help='JSON from `jarvis intel analyze`')
     sub.add_parser('intel', help='v0.5 engineering intelligence (snapshot/analyze); remaining args go to jarvis_intel.py')
-    r = sub.add_parser('route'); r.add_argument('registry'); r.add_argument('--complexity', default='low', choices=('low', 'medium', 'high')); r.add_argument('--mission')
+    r = sub.add_parser('route'); r.add_argument('registry'); r.add_argument('--mission', help='canonical mission JSON'); r.add_argument('--context', help='operator admission context JSON'); r.add_argument('--event-mission', help='mission ID for event recording')
     for n in ('install', 'upgrade'):
         i = sub.add_parser(n); i.add_argument('target'); i.add_argument('version')
     rb = sub.add_parser('rollback'); rb.add_argument('target')
@@ -279,9 +281,18 @@ def main(argv=None):
     elif a.cmd == 'routing-history': out = routing_history(home_dir(a.home))
     elif a.cmd == 'health': out = proactive.health_report(adapters.load_json(a.analysis))
     elif a.cmd == 'route':
-        out = route(json.loads(Path(a.registry).read_text()), a.complexity)
+        def load(path, label):
+            if not path: return None, None
+            try: return json.loads(Path(path).read_text()), None
+            except (OSError, ValueError) as e: return None, f'{label} unreadable: {type(e).__name__}'
+        mission, m_err = load(a.mission, 'mission'); context, c_err = load(a.context, 'context')
+        registry, r_err = load(a.registry, 'registry')
+        out = route(registry, mission=mission, context=context) if not r_err else {'decision': 'invalid_registry', 'mode': None, 'candidate': None, 'errors': [r_err]}
         if out['decision'] == 'invalid_registry': print(json.dumps(out, indent=2)); return 1
-        if a.mission: emit(home_dir(a.home), 'routing.decided', a.mission, {'decision': out['decision'], 'mode': out['mode'], 'candidate': out['candidate']})
+        if m_err or c_err: out = {**out, 'decision': 'defer', 'candidate': None, 'route': None, 'why': '; '.join(x for x in (m_err, c_err) if x)}
+        if a.event_mission:
+            if not isinstance(mission, dict) or a.event_mission != mission.get('mission_id'): raise SystemExit('event mission must match canonical mission')
+            emit(home_dir(a.home), 'routing.decided', a.event_mission, {'decision': out['decision'], 'mode': out['mode'], 'candidate': out['candidate'], 'why': out.get('why')})
     elif a.cmd in ('install', 'upgrade'): out = install(a.target, a.version)
     elif a.cmd == 'rollback': out = rollback(a.target)
     else: out = verify_install(a.target)

@@ -54,7 +54,7 @@ The `create` and `edit` tools began refusing every write ("already authorized â€
 ## Independent Codex review
 Fixed in this branch: (a) budget/route boundary mismatch: `efficiency.plan_budget` now admits exactly 20% remaining like `providers._usable` (v0.4 pins 80% used = degraded); (b) release readiness also requires `completed: true` (a canceled issue is `closed` in v0.5 and no longer passes); (c) `agent.state` events require `agent_id`/`state`; reads take a shared lock; (d) install/rollback serialized with a lock so concurrent upgrades keep the predecessor chain; (e) smoke count corrected (7 steps).
 Open limitations after this final hardening pass:
-- `jarvis route` remains a provider eligibility gate; it does not consume mission capabilities, workspace authorization, or the full `route` contract.
+- `jarvis route` now enforces the full mission-bound admission contract (superseded; see `ROUTE-ADMISSION.md` and its Limits).
 - Release readiness still accepts caller-supplied evidence and does not bind checks to a target revision.
 - Scheduled continuation was proven once on the host; rebuilding/running another launchd job is not part of this validation, and no permanent daemon is installed.
 
