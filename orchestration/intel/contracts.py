@@ -3,6 +3,8 @@
 Raw Linear and GitHub payloads become plain dicts here. Missing data stays explicit
 (`None`, `relations_known: False`, CI `unknown`) and is never defaulted to a favourable value.
 """
+import hashlib
+import json
 import re
 
 STATE_TYPES = ('triage', 'backlog', 'unstarted', 'started', 'completed', 'canceled')
@@ -120,6 +122,12 @@ def ci_state(rollup):
     return 'failure' if 'failure' in states else 'pending' if 'pending' in states else 'success'
 
 
+def merge_commit(raw):
+    """`mergeCommit.oid` of a merged PR, or None. Kept verbatim (only lowercased); readiness validates it as a full SHA."""
+    oid = (raw.get('mergeCommit') or {}).get('oid') if isinstance(raw.get('mergeCommit'), dict) else None
+    return oid.lower() if isinstance(oid, str) and oid else None
+
+
 def normalize_pr(raw, repo):
     """`gh pr list --json ...` entry -> normalized pull request."""
     state = (raw.get('state') or '').lower()
@@ -128,7 +136,7 @@ def normalize_pr(raw, repo):
             'state': state if state in ('open', 'closed', 'merged') else 'unknown',
             'draft': bool(raw.get('isDraft')), 'branch': raw.get('headRefName'),
             'issue_refs': sorted({m.upper() for m in ID_RE.findall(text)}),
-            'ci': ci_state(raw.get('statusCheckRollup')),
+            'ci': ci_state(raw.get('statusCheckRollup')), 'merge_commit': merge_commit(raw),
             'source_ref': raw.get('url') or f'github:{repo}#{raw["number"]}'}
 
 
@@ -138,6 +146,13 @@ def normalize_execution(rec):
     return {'task_id': rec['task']['id'], 'state': rec['state'], 'complete': rec['state'] == 'complete',
             'tests_required_unmet': [t['id'] for t in tests if t['required'] and t['status'] not in ('passed', 'waived', 'not_applicable')],
             'quality_profile': rec.get('quality_profile'), 'source_ref': rec['task']['source_ref']}
+
+
+def snapshot_digest(snapshot):
+    """Deterministic sha256 of the snapshot content (canonical JSON: sorted keys, no whitespace, UTF-8). Survives a JSON
+    round-trip, so the analysis can carry the digest of the exact snapshot it consumed and a later consumer can re-check it."""
+    canon = json.dumps(snapshot, sort_keys=True, separators=(',', ':'), ensure_ascii=False, allow_nan=False)
+    return 'sha256:' + hashlib.sha256(canon.encode('utf-8')).hexdigest()
 
 
 def build_snapshot(issues, prs=(), executions=(), repositories=None, sources=None, label_repos=None, acquired_at=None):

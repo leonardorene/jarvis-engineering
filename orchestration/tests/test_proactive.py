@@ -1,4 +1,6 @@
+from datetime import datetime, timezone
 import json
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -7,6 +9,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import proactive as p
+from intel import adapters, contracts
 from intel_helpers import context, pipeline, registry, snapshot
 
 
@@ -48,13 +51,12 @@ class ProactiveTests(unittest.TestCase):
 
 
 def git(repo, *args):
-    import subprocess
     return subprocess.run(['git', '-C', str(repo), '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', '-c', 'commit.gpgsign=false',
                            *args], capture_output=True, text=True, check=True).stdout.strip()
 
 
-class ReleaseRevisionBindingTests(unittest.TestCase):
-    """Increment B: completion/merge provenance, canonical gates and required CI checks all bound to one immutable revision."""
+class GitRepoCase(unittest.TestCase):
+    """A real local repo: base -> feat merged (--no-ff) -> target; `outside` is a side commit not in target."""
 
     @classmethod
     def setUpClass(cls):
@@ -70,18 +72,28 @@ class ReleaseRevisionBindingTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls): cls.tmp.cleanup()
 
+
+class ReleaseRevisionBindingTests(GitRepoCase):
+    """Increment B: completion/merge provenance, canonical gates and required CI checks all bound to one immutable revision."""
+
     def setUp(self):
-        self.snap = snapshot(); self.a = pipeline.analyze(self.snap, context(), registry())
+        self.snap = snapshot(); self.patch_a = None
         self.i = 'SNL-12'; self.T = self.target
         self.pr = next(x for x in self.snap['pull_requests'] if x['number'] == 12); self.pr['merge_commit'] = self.merge
         self.snap['repositories'] = {'o/r': {'available': True, 'path': str(self.repo)}}
-        self.ci = [{'name': 'unit', 'status': 'pass', 'at': 2, 'sha': self.T}]
+        self.ci = [{'name': 'unit', 'status': 'pass', 'at': '2026-11-30T12:00:00Z', 'sha': self.T}]
         self.ev = {'gates': {'unit': {'status': 'pass', 'revision': self.T}}}
+
+    def analysis(self):
+        """Analysis of the CURRENT snapshot (so it carries its digest), with optional analysis-side patches."""
+        a = pipeline.analyze(self.snap, context(), registry())
+        if self.patch_a: self.patch_a(a)
+        return a
 
     def issue(self, iid): return next(x for x in self.snap['issues'] if x['id'] == iid)
 
-    def run_(self, ev=None, ci=None, revision=None, required=None, checks=('unit',), snap=0):
-        return p.release_readiness(self.a, [self.i] if required is None else required, self.ci if ci is None else ci,
+    def run_(self, ev=None, ci=None, revision=None, required=None, checks=('unit',), snap=0, a=None):
+        return p.release_readiness(self.analysis() if a is None else a, [self.i] if required is None else required, self.ci if ci is None else ci,
                                    {self.i: self.ev if ev is None else ev}, self.T if revision is None else revision,
                                    self.snap if snap == 0 else snap, list(checks) if checks is not None else None)
 
@@ -91,7 +103,7 @@ class ReleaseRevisionBindingTests(unittest.TestCase):
                                   ci=[{'name': 'unit', 'status': 'pass', 'at': 1, 'sha': self.merge}])['ready'])  # merge == target
 
     def test_missing_or_mutable_target_revision(self):
-        r = p.release_readiness(self.a, [self.i], self.ci, {self.i: self.ev}, None, self.snap, ['unit'])
+        r = p.release_readiness(self.analysis(), [self.i], self.ci, {self.i: self.ev}, None, self.snap, ['unit'])
         self.assertFalse(r['ready']); self.assertIn('target revision not declared', r['reasons'])
         for rev in ('main', 'v1.0', self.T[:12], self.T.upper(), self.T + 'a', ''):
             r = self.run_(revision=rev); self.assertFalse(r['ready'], rev)
@@ -101,18 +113,33 @@ class ReleaseRevisionBindingTests(unittest.TestCase):
         r = self.run_(snap=None, ev={**self.ev, 'completed': True, 'merged': True, 'revision': self.T})
         self.assertFalse(r['ready']); self.assertIn('no snapshot: completion and merge not verifiable', r['reasons'])
 
+    def test_snapshot_bound_by_digest(self):
+        a = self.analysis(); self.assertTrue(a['snapshot_digest'].startswith('sha256:'))
+        roundtrip = json.loads(json.dumps(self.snap, indent=3))  # formatting/key order do not matter
+        self.assertTrue(self.run_(a=a, snap=roundtrip)['ready'])
+        # a different snapshot with the same (absent) acquired_at is rejected, even if it would itself pass
+        other = json.loads(json.dumps(self.snap)); other['issues'][0]['title'] += ' (edited)'
+        self.assertEqual(self.snap['acquired_at'], other['acquired_at'])
+        r = self.run_(a=a, snap=other); self.assertFalse(r['ready'])
+        self.assertIn('snapshot digest differs from the one the analysis consumed', r['reasons'])
+        stamped = json.loads(json.dumps(self.snap)); stamped['acquired_at'] = '2026-11-30T00:00:00Z'
+        self.assertIn('snapshot digest differs from the one the analysis consumed', self.run_(a=a, snap=stamped)['reasons'])
+        legacy = dict(a); del legacy['snapshot_digest']
+        self.assertIn('analysis carries no snapshot digest (re-run analyze)', self.run_(a=legacy)['reasons'])
+        self.assertNotEqual(contracts.snapshot_digest(self.snap), contracts.snapshot_digest(other))
+
     def test_completion_from_snapshot(self):
         self.issue(self.i)['state_type'] = 'canceled'
         self.assertIn(f'{self.i}: issue canceled, not completed', self.run_()['reasons'])
         self.issue(self.i)['state_type'] = None
-        self.assertIn(f"{self.i}: snapshot state None is not completed", self.run_()['reasons'])
+        r = self.run_(); self.assertFalse(r['ready'])  # v0.5 no longer reports it closed
         self.snap['issues'] = [x for x in self.snap['issues'] if x['id'] != self.i]
-        self.assertIn(f'{self.i}: not in snapshot, completion not verifiable', self.run_()['reasons'])
+        self.assertIn(f'{self.i}: unknown issue', self.run_()['reasons'])
 
     def test_merge_provenance(self):
         ref = f'{self.i}: PR o/r#12'
-        self.pr['state'] = 'open'; self.assertIn(f'{self.i}: no merged pull request linked in snapshot', self.run_()['reasons']); self.pr['state'] = 'merged'
-        del self.pr['merge_commit']; self.assertIn(f'{ref}: merge commit not in snapshot as a full SHA', self.run_()['reasons'])
+        self.pr['state'] = 'open'; self.assertFalse(self.run_()['ready']); self.pr['state'] = 'merged'
+        self.pr['merge_commit'] = None; self.assertIn(f'{ref}: merge commit not in snapshot as a full SHA', self.run_()['reasons'])
         self.pr['merge_commit'] = 'feat'; self.assertIn(f'{ref}: merge commit not in snapshot as a full SHA', self.run_()['reasons'])
         self.pr['merge_commit'] = self.outside
         self.assertIn(f'{ref}: merge commit {self.outside} not contained in target revision', self.run_()['reasons'])
@@ -123,10 +150,8 @@ class ReleaseRevisionBindingTests(unittest.TestCase):
         r = self.run_(revision='e' * 40, ev={'gates': {'unit': {'status': 'pass', 'revision': 'e' * 40}}},
                       ci=[{'name': 'unit', 'status': 'pass', 'at': 1, 'sha': 'e' * 40}])
         self.assertEqual(r['reasons'], [f'{ref}: target revision not found in o/r'])
-        self.snap['acquired_at'] = '2026-01-01T00:00:00Z'
-        self.assertIn('snapshot does not match the analysis (acquired_at differs)', self.run_()['reasons'])
 
-    def test_canonical_gates_include_spec_and_profile(self):
+    def test_canonical_gates_include_spec_profiles_and_mission(self):
         self.i = 'SNL-1'  # spec requires e2e on top of the service_logic profile
         self.snap['pull_requests'].append({**self.pr, 'number': 99, 'issue_refs': ['SNL-1']})
         unit = {'status': 'pass', 'revision': self.T}
@@ -135,10 +160,18 @@ class ReleaseRevisionBindingTests(unittest.TestCase):
         r = self.run_(ev={'profile': 'high_risk', 'gates': {'unit': unit, 'e2e': unit}})
         self.assertEqual(r['reasons'], ['SNL-1: gate independent_review not passed', 'SNL-1: gate integration not passed'])
         self.assertIn("SNL-1: declared quality profile 'nope' unknown", self.run_(ev={'profile': 'nope', 'gates': {'unit': unit, 'e2e': unit}})['reasons'])
-        self.a['missions']['SNL-1'] = {'mission': {'quality_gates': {'gates': ['contract']}}}
-        self.assertIn('SNL-1: gate contract not passed', self.run_(ev={'gates': {'unit': unit, 'e2e': unit}})['reasons'])
-        del self.a['assessments']['SNL-1']
-        self.assertIn('SNL-1: no v0.5 assessment, canonical gates unknown', self.run_(ev={'gates': {'unit': unit, 'e2e': unit}})['reasons'])
+        both = {'gates': {'unit': unit, 'e2e': unit}}
+        cases = [({'gates': ['contract']}, 'SNL-1: gate contract not passed'),
+                 ({'spec_required_gates': ['core_e2e']}, 'SNL-1: gate core_e2e not passed'),
+                 ({'profiles': ['integration']}, 'SNL-1: gate integration not passed'),
+                 ({'profiles': ['made_up']}, "SNL-1: canonical quality profile 'made_up' unknown")]
+        for qg, reason in cases:
+            self.patch_a = lambda a, qg=qg: a['missions'].__setitem__('SNL-1', {'mission': {'quality_gates': qg}})
+            self.assertIn(reason, self.run_(ev=both)['reasons'], qg)
+        self.patch_a = lambda a: a['assessments']['SNL-1']['risk'].__setitem__('profiles', ['user_journey'])
+        self.assertEqual(self.run_(ev=both)['reasons'], ['SNL-1: gate integration not passed'])
+        self.patch_a = lambda a: a['assessments'].pop('SNL-1')
+        self.assertIn('SNL-1: no v0.5 assessment, canonical gates unknown', self.run_(ev=both)['reasons'])
 
     def test_gates_bound_to_revision(self):
         other = 'b' * 40
@@ -150,53 +183,115 @@ class ReleaseRevisionBindingTests(unittest.TestCase):
     def test_required_checks_inventory(self):
         r = self.run_(checks=None); self.assertFalse(r['ready']); self.assertIn('required CI checks not declared (explicit inventory needed)', r['reasons'])
         self.assertIn('required CI checks not declared (explicit inventory needed)', self.run_(checks=())['reasons'])
-        r = self.run_(checks=('unit', 'lint')); self.assertEqual(r['reasons'], ['ci lint: no run on target revision'])  # one green check is not enough
+        self.assertEqual(self.run_(checks=('unit', 'lint'))['reasons'], ['ci lint: no run on target revision'])  # one green check is not enough
         other = 'b' * 40
         self.assertEqual(self.run_(ci=[{'name': 'unit', 'status': 'pass', 'at': 1, 'sha': other}])['reasons'], ['ci unit: no run on target revision'])
         self.assertEqual(self.run_(ci=[{'name': 'unit', 'status': 'pass', 'at': 1}])['reasons'], ['ci unit: no run on target revision'])
         r = self.run_(ci=[{'name': 'unit', 'status': 'fail', 'at': 1, 'sha': self.T}, {'name': 'unit', 'status': 'pass', 'at': 2, 'sha': other}])
         self.assertEqual(r['reasons'], ['ci unit: fail'])
         self.assertTrue(self.run_(ci=[{'name': 'unit', 'status': 'fail', 'at': 1, 'sha': self.T}, {'name': 'unit', 'status': 'pass', 'at': 3, 'sha': self.T}])['ready'])
-        r = self.run_(ci=self.ci + [{'name': 'docs', 'status': 'fail', 'at': 3, 'sha': self.T}])
-        self.assertEqual(r['reasons'], ['ci docs (not required): fail'])
+        self.assertEqual(self.run_(ci=self.ci + [{'name': 'docs', 'status': 'fail', 'at': '2026-11-30T13:00:00Z', 'sha': self.T}])['reasons'], ['ci docs (not required): fail'])
         self.assertTrue(self.run_(ci=self.ci + [{'name': 'docs', 'status': 'fail', 'at': 3, 'sha': other}])['ready'])
+
+    def test_ci_timestamps_are_utc_chronological(self):
+        T = self.T
+        # 10:00-03:00 is 13:00Z: later than 12:30Z although it sorts first lexicographically
+        ci = [{'name': 'unit', 'status': 'fail', 'at': '2026-11-30T12:30:00Z', 'sha': T}, {'name': 'unit', 'status': 'pass', 'at': '2026-11-30T10:00:00-03:00', 'sha': T}]
+        self.assertTrue(self.run_(ci=ci)['ready'])
+        ci = [{'name': 'unit', 'status': 'pass', 'at': '2026-11-30T12:30:00Z', 'sha': T}, {'name': 'unit', 'status': 'fail', 'at': '2026-11-30T10:00:00-03:00', 'sha': T}]
+        self.assertEqual(self.run_(ci=ci)['reasons'], ['ci unit: fail'])
+        self.assertEqual(p.regressions(ci), [{'name': 'unit', 'kind': 'regression'}])
+        # epoch numbers and aware strings order consistently on one UTC axis
+        ci = [{'name': 'unit', 'status': 'fail', 'at': datetime(2026, 11, 30, 12, tzinfo=timezone.utc).timestamp(), 'sha': T},
+              {'name': 'unit', 'status': 'pass', 'at': '2026-11-30T12:00:01+00:00', 'sha': T}]
+        self.assertTrue(self.run_(ci=ci)['ready'])
+        for at in ('2026-11-30T12:00:00', 'yesterday', '2026-13-01T00:00:00Z', '', True, None, float('nan'), float('inf'), [1]):
+            r = self.run_(ci=self.ci + [{'name': 'unit', 'status': 'pass', 'at': at, 'sha': T}])
+            self.assertFalse(r['ready'], at); self.assertIn('ci entry 1: timestamp invalid or without UTC offset', r['reasons'])
+        same = [{'name': 'unit', 'status': 'pass', 'at': '2026-11-30T12:00:00Z', 'sha': T}, {'name': 'unit', 'status': 'fail', 'at': '2026-11-30T09:00:00-03:00', 'sha': T}]
+        self.assertIn('ci unit: conflicting runs at the same time on target revision', self.run_(ci=same)['reasons'])
 
     def test_malformed_inputs_fail_closed_without_crash(self):
         bad_ci = [{'name': 'unit', 'status': 'pass', 'sha': self.T}, 'x', {'name': 'unit', 'status': 'pass', 'at': True}]
         self.assertEqual(p.regressions(bad_ci), [])
         r = self.run_(ci=bad_ci + self.ci); self.assertFalse(r['ready'])
-        self.assertEqual([x for x in r['reasons'] if 'malformed' in x], ['ci entry 0: malformed (needs name, status, at)', 'ci entry 1: malformed (needs name, status, at)', 'ci entry 2: malformed (needs name, status, at)'])
-        mixed = self.ci + [{'name': 'unit', 'status': 'pass', 'at': '2026-01-01', 'sha': self.T}]
-        self.assertEqual(p.regressions(mixed), []); self.assertIn('ci: mixed timestamp types, order undefined', self.run_(ci=mixed)['reasons'])
+        self.assertEqual([x for x in r['reasons'] if x.startswith('ci entry')],
+                         ['ci entry 0: timestamp invalid or without UTC offset', 'ci entry 1: malformed (needs name, status, at)', 'ci entry 2: timestamp invalid or without UTC offset'])
         self.assertIn('ci: history is not a list', self.run_(ci={'unit': 'pass'})['reasons'])
-        self.assertIn('evidence malformed', p.release_readiness(self.a, [self.i], self.ci, ['x'], self.T, self.snap, ['unit'])['reasons'])
-        self.assertIn('required issues malformed', p.release_readiness(self.a, 'SNL-12', self.ci, None, self.T, self.snap, ['unit'])['reasons'])
+        a = self.analysis()
+        self.assertIn('evidence malformed', p.release_readiness(a, [self.i], self.ci, ['x'], self.T, self.snap, ['unit'])['reasons'])
+        self.assertIn('required issues malformed', p.release_readiness(a, 'SNL-12', self.ci, None, self.T, self.snap, ['unit'])['reasons'])
         self.assertIn('analysis malformed', p.release_readiness([], [self.i], self.ci, None, self.T, self.snap, ['unit'])['reasons'])
-        self.assertFalse(p.health_report(self.a, bad_ci)['release']['ready'])
+        self.assertFalse(p.health_report(a, bad_ci)['release']['ready'])
+        self.assertIn('snapshot digest differs from the one the analysis consumed', self.run_(a=a, snap={'issues': float('nan')})['reasons'])
 
-    def test_health_report_and_cli(self):
-        import subprocess
-        r = p.health_report(self.a, self.ci, [self.i], {self.i: self.ev}, self.T, self.snap, ['unit'])
+    def test_health_report(self):
+        r = p.health_report(self.analysis(), self.ci, [self.i], {self.i: self.ev}, self.T, self.snap, ['unit'])
         self.assertTrue(r['release']['ready']); self.assertEqual(r['release']['revision'], self.T)
+
+
+class MergeCommitAcquisitionTests(GitRepoCase):
+    """The real path: gh export (`mergeCommit.oid`) -> snapshot (--repositories) -> analyze -> proactive CLI."""
+
+    def test_adapter_requests_and_normalizes_merge_commit(self):
+        self.assertIn('mergeCommit', adapters.PR_FIELDS.split(','))
+        seen = {}
+        def runner(cmd, **kw):
+            seen['cmd'] = cmd
+            return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps([{'number': 1, 'state': 'MERGED', 'title': 'SNL-12', 'mergeCommit': {'oid': self.merge.upper()}}]), stderr='')
+        pr, = adapters.fetch_prs('o/r', runner=runner)
+        self.assertIn('mergeCommit', seen['cmd'][seen['cmd'].index('--json') + 1]); self.assertEqual(pr['merge_commit'], self.merge)
+        self.assertIsNone(contracts.normalize_pr({'number': 2, 'state': 'OPEN', 'mergeCommit': None}, 'o/r')['merge_commit'])
+        self.assertIsNone(contracts.normalize_pr({'number': 3, 'state': 'MERGED', 'mergeCommit': 'abc'}, 'o/r')['merge_commit'])
+
+    def test_end_to_end_from_export(self):
+        root = Path(p.__file__).resolve().parent; fx = root / 'intel' / 'fixtures'
         with tempfile.TemporaryDirectory() as d:
-            files = {'a': self.a, 'ci': self.ci, 'ev': {self.i: self.ev}, 's': self.snap}
-            for k, v in files.items(): (Path(d) / k).write_text(json.dumps(v))
-            (Path(d) / 'broken').write_text('{not json')
-            base = [sys.executable, str(Path(p.__file__)), str(Path(d) / 'a'), '--ci', str(Path(d) / 'ci'), '--evidence', str(Path(d) / 'ev'),
-                    '--snapshot', str(Path(d) / 's'), '--release-required', self.i]
-            def out(*extra, analysis_path=None):
-                cmd = list(base) if analysis_path is None else [base[0], base[1], analysis_path] + base[3:]
-                res = subprocess.run(cmd + list(extra), capture_output=True, text=True)
-                return res.returncode, json.loads(res.stdout)['release']
-            self.assertTrue(out('--revision', self.T, '--required-check', 'unit')[1]['ready'])
-            self.assertIn('required CI checks not declared (explicit inventory needed)', out('--revision', self.T)[1]['reasons'])
-            self.assertFalse(out('--revision', 'b' * 40, '--required-check', 'unit')[1]['ready'])
-            code, rel = out('--revision', self.T, '--required-check', 'unit', '--ci', str(Path(d) / 'broken'))
-            self.assertEqual(code, 0); self.assertFalse(rel['ready']); self.assertIn('ci unreadable: JSONDecodeError', rel['reasons'])
-            code, rel = out('--revision', self.T, analysis_path=str(Path(d) / 'broken'))
-            self.assertEqual(code, 1); self.assertFalse(rel['ready'])
-            (Path(d) / 'list').write_text('[]')
-            code, rel = out('--revision', self.T, analysis_path=str(Path(d) / 'list'))
-            self.assertEqual(code, 1); self.assertFalse(rel['ready']); self.assertTrue(rel['reasons'][-1].startswith('analysis malformed'))
+            d = Path(d)
+            prs = json.loads((fx / 'prs.json').read_text())
+            for x in prs:
+                if x['number'] == 12: x['mergeCommit'] = {'oid': self.merge}
+            (d / 'prs.json').write_text(json.dumps(prs))
+            (d / 'repos.json').write_text(json.dumps({'o/r': {'available': True, 'path': str(self.repo)}}))
+            (d / 'ci.json').write_text(json.dumps([{'name': 'unit', 'status': 'pass', 'at': '2026-11-30T12:00:00Z', 'sha': self.target}]))
+            (d / 'ev.json').write_text(json.dumps({'SNL-12': {'gates': {'unit': {'status': 'pass', 'revision': self.target}}}}))
+            run = lambda *c: subprocess.run([sys.executable, *map(str, c)], capture_output=True, text=True)
+            snap = run(root / 'jarvis_intel.py', 'snapshot', '--linear', fx / 'backlog.json', '--prs', f'o/r={d / "prs.json"}',
+                       '--executions', fx / 'executions.json', '--repositories', d / 'repos.json')
+            self.assertEqual(snap.returncode, 0, snap.stderr); (d / 'snap.json').write_text(snap.stdout)
+            ana = run(root / 'jarvis_intel.py', 'analyze', d / 'snap.json', '--context', fx / 'context.json')
+            self.assertEqual(ana.returncode, 0, ana.stderr); (d / 'a.json').write_text(ana.stdout)
+            base = [root / 'proactive.py', d / 'a.json', '--snapshot', d / 'snap.json', '--ci', d / 'ci.json', '--evidence', d / 'ev.json',
+                    '--release-required', 'SNL-12', '--required-check', 'unit']
+            rel = lambda *extra: (lambda r: (r.returncode, json.loads(r.stdout)['release']))(run(*base, *extra))
+            self.assertEqual(rel('--revision', self.target), (0, {'ready': True, 'revision': self.target, 'reasons': []}))
+            self.assertFalse(rel('--revision', self.outside)[1]['ready'])  # merge not contained
+            # a snapshot edited after analysis is rejected
+            s = json.loads(snap.stdout); s['issues'][0]['title'] = 'x'; (d / 'snap2.json').write_text(json.dumps(s))
+            code, r = rel('--revision', self.target, '--snapshot', d / 'snap2.json')
+            self.assertIn('snapshot digest differs from the one the analysis consumed', r['reasons'])
+            # without mergeCommit in the export the release stays closed
+            for x in prs: x.pop('mergeCommit', None)
+            (d / 'prs.json').write_text(json.dumps(prs))
+            snap3 = run(root / 'jarvis_intel.py', 'snapshot', '--linear', fx / 'backlog.json', '--prs', f'o/r={d / "prs.json"}',
+                        '--executions', fx / 'executions.json', '--repositories', d / 'repos.json').stdout
+            (d / 'snap3.json').write_text(snap3)
+            (d / 'a3.json').write_text(run(root / 'jarvis_intel.py', 'analyze', d / 'snap3.json', '--context', fx / 'context.json').stdout)
+            r = run(root / 'proactive.py', d / 'a3.json', *base[2:], '--snapshot', d / 'snap3.json', '--revision', self.target)
+            r = json.loads(r.stdout)['release']
+            self.assertFalse(r['ready']); self.assertIn('SNL-12: PR o/r#12: merge commit not in snapshot as a full SHA', r['reasons'])
+
+    def test_cli_unreadable_inputs(self):
+        root = Path(p.__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d); (d / 'broken').write_text('{not json'); (d / 'list').write_text('[]')
+            run = lambda *c: subprocess.run([sys.executable, str(root / 'proactive.py'), *map(str, c)], capture_output=True, text=True)
+            r = run(d / 'broken', '--revision', self.target); self.assertEqual(r.returncode, 1); self.assertFalse(json.loads(r.stdout)['release']['ready'])
+            r = run(d / 'list', '--revision', self.target); self.assertEqual(r.returncode, 1)
+            self.assertTrue(json.loads(r.stdout)['release']['reasons'][-1].startswith('analysis malformed'))
+            (d / 'a.json').write_text(json.dumps(pipeline.analyze(snapshot(), context(), registry())))
+            r = run(d / 'a.json', '--ci', d / 'broken', '--revision', self.target, '--required-check', 'unit')
+            self.assertEqual(r.returncode, 0); rel = json.loads(r.stdout)['release']
+            self.assertFalse(rel['ready']); self.assertIn('ci unreadable: JSONDecodeError', rel['reasons'])
 
 if __name__ == '__main__': unittest.main()

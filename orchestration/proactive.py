@@ -8,11 +8,14 @@ no card changes; the de-dup file is local. Release readiness runs read-only loca
 import argparse
 import hashlib
 import json
+import math
 import re
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 from efficiency import parallelism_advice
+from intel import contracts
 from validate import ROOT
 
 
@@ -20,17 +23,31 @@ def blocked(analysis):
     return [{'id': r['id'], 'reasons': sorted(x['code'] for x in r['reasons'])} for r in analysis['readiness'] if r['status'] == 'blocked']
 
 
+def ci_time(at):
+    """CI run time as UTC epoch seconds, or None when invalid/ambiguous. Strings must be ISO-8601 WITH a UTC offset ('Z' or
+    +hh:mm): a naive local time cannot be ordered against other runs. Numbers (legacy fixtures) are read as UTC epoch seconds;
+    booleans, NaN and infinities are rejected."""
+    if isinstance(at, bool): return None
+    if isinstance(at, (int, float)): return float(at) if math.isfinite(at) else None
+    if not isinstance(at, str): return None
+    try: t = datetime.fromisoformat(at.strip())
+    except ValueError: return None
+    if t.tzinfo is None or t.utcoffset() is None: return None
+    return t.astimezone(timezone.utc).timestamp()
+
+
 def _ci_runs(ci):
-    """Well-formed CI runs plus reasons for the rest. A run is {'name': str, 'status': str, 'at': number|str, 'sha'?}; timestamps
-    must all be numbers or all strings (ISO-8601), otherwise their order is undefined and every run is rejected."""
+    """Well-formed CI runs (each with `_t`, UTC epoch seconds), chronologically ordered, plus reasons for the rest.
+    A run is {'name': str, 'status': str, 'at': timezone-aware ISO-8601 | epoch seconds, 'sha'?}."""
     if not isinstance(ci, (list, tuple)): return [], ['ci: history is not a list']
     good, bad = [], []
     for n, c in enumerate(ci):
-        ok = (isinstance(c, dict) and isinstance(c.get('name'), str) and c['name'] and isinstance(c.get('status'), str)
-              and isinstance(c.get('at'), (int, float, str)) and not isinstance(c.get('at'), bool))
-        (good.append(c) if ok else bad.append(f'ci entry {n}: malformed (needs name, status, at)'))
-    if len({isinstance(c['at'], str) for c in good}) > 1: return [], bad + ['ci: mixed timestamp types, order undefined']
-    return sorted(good, key=lambda c: c['at']), bad
+        if not (isinstance(c, dict) and isinstance(c.get('name'), str) and c['name'] and isinstance(c.get('status'), str)):
+            bad.append(f'ci entry {n}: malformed (needs name, status, at)'); continue
+        t = ci_time(c.get('at'))
+        if t is None: bad.append(f'ci entry {n}: timestamp invalid or without UTC offset'); continue
+        good.append({**c, '_t': t})
+    return sorted(good, key=lambda c: c['_t']), bad
 
 
 def regressions(ci, recurring_min=2):
@@ -69,7 +86,11 @@ def canonical_gates(analysis, issue, profile, profiles):
     if not isinstance(a, dict) or not isinstance(a.get('gates'), list): return set(), [f'{issue}: no v0.5 assessment, canonical gates unknown']
     gates, reasons = set(a['gates']) | set(a.get('profile_gates') or []) | set(a.get('spec_required_gates') or []), []
     mission = ((analysis.get('missions') or {}).get(issue) or {}).get('mission') or {}
-    gates |= set((mission.get('quality_gates') or {}).get('gates') or [])
+    qg = mission.get('quality_gates') or {}
+    gates |= set(qg.get('gates') or []) | set(qg.get('spec_required_gates') or [])
+    for prof in sorted(set((a.get('risk') or {}).get('profiles') or []) | set(qg.get('profiles') or [])):  # canonical profiles
+        if prof in profiles: gates |= set(profiles[prof])
+        else: reasons.append(f'{issue}: canonical quality profile {prof!r} unknown')
     if profile is not None:
         if profile in profiles: gates |= set(profiles[profile])
         else: reasons.append(f'{issue}: declared quality profile {profile!r} unknown')
@@ -105,15 +126,16 @@ def _provenance(issue, snapshot, revision, bound):
 
 def release_readiness(analysis, required, ci=(), evidence=None, revision=None, snapshot=None, required_checks=None):
     """Ready only when every piece of release evidence is bound to ONE immutable target `revision` (full commit SHA):
-    - completion and merge come from `snapshot` (the normalized v0.5 snapshot the analysis was built from): the issue is
+    - `snapshot` must be the exact snapshot the analysis consumed (`analysis.snapshot_digest`, see contracts.snapshot_digest);
+    - completion and merge come from that snapshot: the issue is
       `completed` (canceled is rejected), at least one linked PR is merged, each merged PR's `merge_commit` is a full SHA and
       `git merge-base --is-ancestor merge_commit revision` holds in the snapshot's repository path. Caller booleans are ignored;
     - every canonical gate (v0.5 assessment + mission + declared profile, see `canonical_gates`) passed at `revision`;
-    - CI: every check in the explicit `required_checks` inventory has a latest run on `revision` that passed; runs on other SHAs
-      never count, and any check whose latest run on `revision` failed also blocks.
+    - CI: every check in the explicit `required_checks` inventory has a latest run (UTC-chronological, see `ci_time`) on
+      `revision` that passed; runs on other SHAs never count, and any check whose latest run on `revision` failed also blocks.
     Missing, malformed, divergent or legacy input is never success and never raises.
     evidence = {issue: {'profile'?: <quality-policy profile>, 'gates': {gate: {'status': 'pass', 'revision': sha}}}}
-    ci = [{'name', 'status', 'at', 'sha'}]"""
+    ci = [{'name', 'status', 'at': timezone-aware ISO-8601 | epoch seconds, 'sha'}]"""
     profiles = json.loads((ROOT / 'contracts/quality-policy.json').read_text())['profiles']
     reasons = []
     bound = immutable_revision(revision)
@@ -123,7 +145,12 @@ def release_readiness(analysis, required, ci=(), evidence=None, revision=None, s
     if not isinstance(readiness, list): return {'ready': False, 'revision': revision, 'reasons': reasons + ['analysis malformed']}
     status = {r.get('id'): r.get('status') for r in readiness if isinstance(r, dict)}
     if not isinstance(snapshot, dict): reasons.append('no snapshot: completion and merge not verifiable'); snapshot = None
-    elif snapshot.get('acquired_at') != analysis.get('acquired_at'): reasons.append('snapshot does not match the analysis (acquired_at differs)')
+    else:
+        expected = analysis.get('snapshot_digest')
+        try: actual = contracts.snapshot_digest(snapshot)
+        except (TypeError, ValueError): actual = None
+        if not isinstance(expected, str): reasons.append('analysis carries no snapshot digest (re-run analyze)'); snapshot = None
+        elif actual != expected: reasons.append('snapshot digest differs from the one the analysis consumed'); snapshot = None
     if evidence is not None and not isinstance(evidence, dict): reasons.append('evidence malformed'); evidence = {}
     evidence = evidence or {}
     if not isinstance(required, (list, tuple)) or not all(isinstance(i, str) for i in required): reasons.append('required issues malformed'); required = []
@@ -140,7 +167,14 @@ def release_readiness(analysis, required, ci=(), evidence=None, revision=None, s
             elif bound and rev != revision: reasons.append(f'{i}: gate {g} passed on another revision')
     runs, bad = _ci_runs(ci); reasons += bad
     if not runs: reasons.append('no CI results')
-    on_target = {c['name']: c['status'] for c in runs if bound and c.get('sha') == revision}
+    on_target, last_t, tied = {}, {}, set()
+    for c in runs:
+        if not (bound and c.get('sha') == revision): continue
+        n = c['name']
+        if last_t.get(n) == c['_t'] and on_target[n] != c['status']: tied.add(n)  # same instant, different verdicts
+        elif last_t.get(n) != c['_t']: tied.discard(n)
+        on_target[n], last_t[n] = c['status'], c['_t']
+    for n in sorted(tied): reasons.append(f'ci {n}: conflicting runs at the same time on target revision'); on_target[n] = 'ambiguous'
     if not isinstance(required_checks, (list, tuple)) or not required_checks or not all(isinstance(n, str) and n for n in required_checks):
         reasons.append('required CI checks not declared (explicit inventory needed)'); required_checks = []
     for n in sorted(set(required_checks)):

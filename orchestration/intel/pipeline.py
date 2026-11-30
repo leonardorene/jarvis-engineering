@@ -1,5 +1,5 @@
 """Deterministic analysis over a normalized snapshot. No I/O, no network, no external writes."""
-from intel import graph, planner, prioritize, readiness, reconcile, risk
+from intel import contracts, graph, planner, prioritize, readiness, reconcile, risk
 
 
 def collected_sources(snapshot):
@@ -23,7 +23,7 @@ def analyze(snapshot, ctx=None, registry=None, now=None, known_benefit=None):
     counts = {}
     for r in records: counts[r['status']] = counts.get(r['status'], 0) + 1
     return {'schema_version': '1.0', 'mode': 'read-only', 'external_changes': 'none', 'sources': snapshot['sources'],
-            'acquired_at': snapshot['acquired_at'], 'counts': counts,
+            'acquired_at': snapshot['acquired_at'], 'snapshot_digest': contracts.snapshot_digest(snapshot), 'counts': counts,
             'graph': {k: report[k] for k in ('explicit', 'hypotheses', 'cycles', 'order', 'excluded_from_order', 'unresolved_refs', 'scope_conflicts')},
             'assessments': assessments, 'readiness': records, 'prioritization': ranking,
             'reconciliation': reconcile.reconcile(issues, snapshot['pull_requests'], snapshot['executions'], collected_sources(snapshot)),
