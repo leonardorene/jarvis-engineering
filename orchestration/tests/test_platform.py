@@ -19,6 +19,19 @@ def _emit10(h):
 
 
 class PlatformTests(unittest.TestCase):
+    def test_routing_history_cli_prints_list_and_exit_codes(self):
+        import contextlib, io
+        def run(*argv):
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf): code = jarvis.main(list(argv))
+            return code, json.loads(buf.getvalue())
+        with tempfile.TemporaryDirectory() as d:
+            self.assertEqual(run('--home', d, 'routing-history'), (0, []))
+            jarvis.emit(Path(d), 'routing.decided', 'M-1', {'decision': 'defer', 'mode': None, 'candidate': None, 'why': 'x'})
+            code, out = run('--home', d, 'routing-history')
+            self.assertEqual(code, 0); self.assertEqual([(r['mission'], r['decision']) for r in out], [('M-1', 'defer')])
+            self.assertEqual(run('verify', str(Path(d) / 'empty'))[0], 1)  # dict with ok: false still exits 1
+
     def test_e2e_all_stages_on_v05_contracts(self):
         r = e2e.run()
         self.assertTrue(r['ok'], r); self.assertEqual([s['stage'] for s in r['stages']], list(jarvis.STAGES))
