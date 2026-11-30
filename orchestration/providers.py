@@ -90,8 +90,8 @@ def _context_errors(context, mission, records):
 
 def admission(records, mission, context, now=None):
     """Route admission against a canonical mission and an operator admission context (`contracts/route-context.schema.json`).
-    Per candidate: capabilities, workspace (authorized, read+write, exactly the mission scopes, a worktree), ownership (no other
-    agent's claim overlapping a mission scope or the worktree), provider auth/availability/quota freshly observed, 20% reserve,
+    Per candidate: capabilities, workspace (authorized, read+write, exactly the mission scopes, a worktree), ownership (no
+    claim overlapping a mission scope or the worktree), provider auth/availability/quota freshly observed, 20% reserve,
     reasoning level. Selects the lowest sufficient tier. Never dispatches. The context is operator input, not authenticated."""
     now = now or datetime.now(timezone.utc)
     def deferred(*why): return {'decision': 'defer', 'mode': None, 'candidate': None, 'why': '; '.join(why), 'route': None, 'records': []}
@@ -126,13 +126,12 @@ def admission(records, mission, context, now=None):
             if fresh and not supported: why.append('capabilities unknown or unsupported: ' + ', '.join(c for c in required if fact['capabilities'].get(c) is not True))
             authorized = False
             if fresh:
-                ws, agent = fact['workspace'], fact['agent']
+                ws = fact['workspace']
                 problems = []
                 if ws['authorized'] is not True: problems.append('workspace not authorized')
                 if not {'read', 'write'} <= set(ws['permissions']): problems.append('read+write permission not granted')
                 if {norm_scope(s) for s in ws['scopes']} != {norm_scope(s) for s in scopes}: problems.append('authorized scopes differ from the mission scopes')
-                for claim in claims:
-                    if claim['agent'] == agent: continue
+                for claim in claims:  # every overlapping claim blocks: the declared agent is unauthenticated, so no self-exemption
                     hit = [s for s in scopes if scopes_overlap(s, claim['scope'])]
                     if hit: problems.append(f"scope {hit[0]} overlaps a claim by {claim['agent']}")
                     if 'worktree' in claim and _worktree_key(claim['worktree']) == _worktree_key(ws['worktree']):

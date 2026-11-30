@@ -196,9 +196,22 @@ class RouteMatrix(unittest.TestCase):
             with self.subTest(variant):
                 self.setUp(); self.claim(variant); self.deferred('overlaps a claim by other')
 
-    def test_O5_own_claim_and_disjoint_or_sibling_claims_admit(self):
-        self.claim(self.scope, agent='agent-a'); self.claim('unrelated/area'); self.claim(self.scope + 's')
+    def test_O5_disjoint_or_sibling_claims_of_any_agent_admit(self):
+        self.claim('unrelated/area', agent='agent-a'); self.claim('unrelated/area'); self.claim(self.scope + 's', agent='agent-a')
         self.admitted('a')
+
+    def test_O12_declared_identity_never_exempts_a_claim(self):
+        # CP1 scope spoof / CP3 own claim: candidate a declares agent-a, the claim holder's agent
+        self.claim(self.scope, agent='agent-a'); self.deferred('overlaps a claim by agent-a')
+        # CP2 worktree spoof
+        self.setUp(); self.claim('unrelated/area', agent='agent-a', worktree=self.f.cand('a')['workspace']['worktree'])
+        self.deferred('worktree claimed by agent-a')
+        # spoof with a different declared agent still blocks
+        self.setUp(); self.f.cand('a')['agent'] = 'other'; self.claim(self.scope); self.deferred('overlaps a claim by other')
+
+    def test_O13_cooperative_transfer_after_release(self):
+        self.claim(self.scope, agent='agent-a', worktree=self.f.cand('a')['workspace']['worktree']); self.deferred('overlaps a claim by agent-a')
+        self.f.context['ownership']['claims'].clear(); self.admitted('a')  # claim released, context updated
 
     def test_O6_worktree_claimed_by_another_agent(self):
         self.claim('unrelated/area', worktree='/wt/a/'); self.deferred('worktree claimed by other')

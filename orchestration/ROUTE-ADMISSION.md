@@ -26,8 +26,8 @@ A model is a candidate when its tier is at least `complexity_to_tier[mission.com
   - a `worktree` is declared.
 - **Ownership:**
   - The ownership observation must be fresh.
-  - No claim by **another** agent may overlap a mission scope. Overlap is conservative and works on normalized scopes. It covers equal paths, either path inside the other, a glob (`* ? [ {`) whose literal prefix is a prefix of the other side, the repository root, and any scope that escapes the repository (`../…`, fail closed). `docs/booking` does not overlap `docs/bookings`. The glob literal prefix is used only here, never for equality.
-  - No other agent's claim may name the same worktree (compared after `normpath` and case folding: `/wt/./a` = `/wt/a`).
+  - **No claim may overlap a mission scope, whoever declares it.** The declared `agent` is unauthenticated, so it never exempts a claim, including the candidate's own. Overlap is conservative and works on normalized scopes. It covers equal paths, either path inside the other, a glob (`* ? [ {`) whose literal prefix is a prefix of the other side, the repository root, and any scope that escapes the repository (`../…`, fail closed). `docs/booking` does not overlap `docs/bookings`. The glob literal prefix is used only here, never for equality.
+  - No claim may name the same worktree (compared after `normpath` and case folding: `/wt/./a` = `/wt/a`).
 - **Provider:**
   - `routing.auto_enabled`;
   - `auth` must be `authenticated`, observed as `telemetry_fresh` and not in the future. Its age may not exceed the quota observation's freshness window (`quota.valid_until − quota.checked_at`).
@@ -40,7 +40,7 @@ A model is a candidate when its tier is at least `complexity_to_tier[mission.com
 
 The registry must also have unique providers and unique `(provider, model)` pairs. A context observation for a model not in the registry, or a duplicate observation, rejects the context.
 
-## Matrix (44 rows, local run 2026-11-30, all pass)
+## Matrix (46 rows, local run 2026-11-30, all pass)
 
 | ID | Invariant | Mutation | Expected |
 | --- | --- | --- | --- |
@@ -62,17 +62,19 @@ The registry must also have unique providers and unique `(provider, model)` pair
 | W3 | Authorized scopes equal mission scopes | extra scope | defer |
 | W4 | Scope order and spelling are not differences | `['./src/b/', 'src/a']` vs `['src/a', 'src/b']` | admit |
 | W5 | Glob scopes compare as full strings, not by literal prefix | mission `docs/*`; authorized `docs/[a]`, `docs/?`, `docs/*.md`, `docs/**` (`./docs//*` admits) | defer |
-| O1 | Another agent's claim on the same scope | same path | defer |
+| O1 | A claim on the same scope | same path | defer |
 | O2 | Nested paths overlap both ways | child, parent | defer |
 | O3 | Globs overlap | mission `docs/*` vs claim `docs/runbook`; claim `parent/**`; claim `*` | defer |
 | O4 | Spelling variants overlap | `./x`, upper case, trailing `/`, `//` | defer |
-| O5 | Own claim, disjoint and sibling-prefix claims do not block | own scope, `unrelated/area`, `scope+s` | admit |
-| O6 | Worktree claimed by another agent | `/wt/a/` | defer |
+| O5 | Disjoint and sibling-prefix claims of any agent do not block | `unrelated/area`, `scope+s`, including claims declared by the candidate's agent | admit |
+| O6 | Worktree already claimed | `/wt/a/` | defer |
 | O7 | Ownership observation fresh | expired; future `checked_at` | defer |
 | O8 | Absolute claim overlaps the relative scope | `/backend/core/booking` vs `backend/core/booking` | defer |
 | O9 | `..` segments are normalized before overlap | `backend/x/../core/booking` | defer |
 | O10 | Worktree spelling variants collide | `/wt/./a`, `/wt//a`, `/wt/b/../a`, `/WT/A` vs `/wt/a` | defer |
 | O11 | A scope escaping the repository fails closed | claim `../elsewhere` | defer |
+| O12 | The declared identity never exempts a claim | candidate declares the claim holder's `agent` on the scope (CP1/CP3) or the worktree (CP2); a different declared agent | defer |
+| O13 | Cooperative transfer | claim held → defer; claim released and removed from the context → admit | defer, then admit |
 | P1 | Auth state and origin | unauthenticated; cached origin | defer |
 | P2 | Auth not stale, not future | checked months ago; checked in the future | defer |
 | P3 | Availability usable and not future-dated | unavailable; future `checked_at` | defer |
@@ -126,7 +128,15 @@ Other gaps:
 All of these are fixed in the commits after `25c8e19`.
 
 ## Semantics confirmed before approval
-- **Claim-owner identity is not trustworthy.** Both `ownership.claims[].agent` and the candidate's `agent` come from the same unauthenticated context. A candidate that declares the claim holder's `agent` is treated as that owner, and the claim is skipped (`providers.admission`, `if claim['agent'] == agent: continue`). Only an authenticated agent identity, such as a host-signed claim registry, would close this, and that is out of v1.0 scope. Treat ownership admission as a consistency check against honest declarations, not as an access control.
+- **Claim-owner identity is not trustworthy, so it is not used.** Both `ownership.claims[].agent` and the candidate's `agent` come from the same unauthenticated context. Until a verifiable identity exists, admission no longer exempts claims by the candidate's declared agent: every overlapping claim on a scope or worktree blocks, and the agent name appears only in the defer reason.
+  - **Counterproofs** (each must defer): CP1, the candidate declares the claim holder's agent on an overlapping scope; CP2, the same on the worktree; CP3, the executor still holds its own claim on the mission scope.
+  - **Acceptance criteria:**
+    - A1: no admission decision depends on the declared agent.
+    - A2: disjoint and sibling-prefix claims of any agent still admit.
+    - A3: cooperative transfer works: the previous owner releases its claim, the operator updates the context, and the route admits (O13).
+    - A4: a mutant restoring the exemption on the scope or the worktree is caught (O12, O13).
+    - A5: the consolidated suite passes.
+  - **Transfer procedure:** release the previous claim and remove it from `ownership.claims`, refresh the ownership observation, then route. The new executor claims only after admission.
 - **Temporal validity of telemetry:** all times must be timezone-aware, and a naive or malformed time defers.
   - Context observations, plus provider `availability` and `quota`: fresh while `checked_at <= now < valid_until`. Provider entries must also have origin `telemetry_fresh`, so `cached` and `operator_observed` defer.
   - Provider `auth`: origin `telemetry_fresh`, `checked_at <= now`, and age `now - checked_at` no greater than the quota observation's own window (`valid_until - checked_at`).
@@ -144,7 +154,7 @@ The context's `mission_digest` is `providers.mission_digest(mission)`. Recompute
 
 ## Limits (not inferred)
 - **"Fresh" means not expired, not recent.** An observation is accepted while `checked_at <= now < valid_until`, whatever its age. There is no `max_observation_age`, so a year-old context observation valid for another year is admitted. Likewise, auth age is bounded only by the quota's own freshness window, which a long quota window inflates.
-- **Agent spoofing bypasses ownership.** Claims by the candidate's own `agent` are not conflicts, and the context is unauthenticated. Setting the candidate's `agent` to the claim holder therefore defeats the ownership check. Only an authenticated agent identity would close this.
+- **Trusted operator context, not access control.** v1.0 runs under an operator-supplied context that is trusted as declared. Admission checks consistency, freshness and conflicts, but authenticates nothing. It is not an access-control system. Because the declared agent no longer exempts claims, a false identity cannot bypass a declared claim. An operator who omits or fabricates claims, capabilities or permissions is still believed. Verifiable identity is v1.1 backlog.
 - **Legacy CLI break.**
   - `jarvis route … --complexity low` now exits 2 (unknown argument).
   - `--mission <ID>` is now read as a file path, so a bare ID defers with `mission unreadable: FileNotFoundError` and records no event. `--event-mission <ID>` replaces it.

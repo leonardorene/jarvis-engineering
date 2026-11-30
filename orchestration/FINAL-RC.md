@@ -34,7 +34,7 @@ This is a proposal only. No Sinali issue was chosen or run as part of v1.0 harde
 
 ## Known residual limitations
 
-- `jarvis route` is a mission-bound admission gate (see `ROUTE-ADMISSION.md`): it enforces mission binding, capabilities, workspace authorization, scope/worktree ownership, observation freshness and the 20% reserve. Limits: the route context is unauthenticated operator input, "fresh" means unexpired rather than recent, and the legacy `--complexity`/`--mission <ID>` CLI forms changed behaviour.
+- `jarvis route` is a mission-bound admission gate (see `ROUTE-ADMISSION.md`): it enforces mission binding, capabilities, workspace authorization, scope/worktree ownership, observation freshness and the 20% reserve. Any overlapping claim blocks admission, whatever agent is declared. Limits: the route context is trusted, unauthenticated operator input and admission is not access control; "fresh" means unexpired rather than recent, and the legacy `--complexity`/`--mission <ID>` CLI forms changed behaviour.
 - Release-readiness evidence is caller-supplied and not yet bound to one immutable target revision.
 - Live Linear/GitHub acquisition and real-project user journeys are not validated by this offline candidate.
 - The deterministic E2E executor is a stand-in. It validates contracts and local state transitions, not provider execution or production behavior.
