@@ -13,7 +13,7 @@ raw tracker export + gh PR export (mergeCommit)       adapters.PR_FIELDS, contra
 
 The tests are in `tests/test_provenance_matrix.py`; each test name starts with its row id. Each row builds the whole chain from the raw fixtures against a temporary git repository (base → feature merged with `--no-ff` → target, plus an unmerged side commit). It then mutates **one** stage. Rows OK1/OK2 prove that the unmutated chain is ready, both in-process and through the three CLIs, so each negative is caused by its own mutation.
 
-Status: **74/74 pass** (2026-11-30, local run; not CI).
+Status: **79/79 pass** (2026-11-30, local run; not CI).
 
 ## Matrix
 
@@ -47,10 +47,14 @@ Status: **74/74 pass** (2026-11-30, local run; not CI).
 | P6 | Merge commit must be a full SHA | regex | 12-char oid | merge commit not in snapshot as full SHA | pass |
 | P7 | Repository path is required to verify | `--repositories` | none given | ancestry not verifiable | pass |
 | P8 | **Every** mapped PR must be in the target; unmapped PRs are not part of the release | git | merged PR #98 outside target: unmapped → ready; mapped → blocked | PR #98 not contained | pass |
+| P9 | A 40-hex merge commit is only an abbreviation in a SHA-256 repository | object format length + literal resolution | `mergeCommit.oid` = first 40 hex of the merge | merge commit … is not a full sha256 object id | pass |
 | R1 | Target revision is mandatory | operator | none | not declared | pass |
 | R2 | Target must be immutable | regex | `main`, `HEAD`, short, uppercase | not an immutable full SHA | pass |
 | R3 | Target must exist in the repository | `git cat-file -e` | unknown SHA (CI/gates moved with it) | target not found | pass |
 | R4 | Swapping the target to an unmerged line fails even if CI/gates follow it | git | target = side commit | merge not contained | pass |
+| R5 | SHA-256 repository: full 64-hex target and merge are ready (control) | `git rev-parse --show-object-format` | none (`git init --object-format=sha256`) | `ready: true` | pass |
+| R6 | A 40-hex target is only an abbreviation in a SHA-256 repository | object format length + literal `rev-parse --verify` | target = first 40 hex of the 64-hex target, CI/gates bound to it | target revision is not a full sha256 object id | pass |
+| R7 | Full SHA-1 keeps working; a 64-hex id in a SHA-1 repository is rejected | object format length | SHA-1 repo control, then 64-hex target | not a full sha1 object id | pass |
 | C1 | Required checks come from an explicit inventory | operator | inventory absent | not declared | pass |
 | C2 | Each required check must have run | CI | `lint` missing | no run on target | pass |
 | C3 | Runs on other SHAs never count | CI `sha` | `lint` only on side SHA | no run on target | pass |
@@ -89,6 +93,7 @@ Status: **74/74 pass** (2026-11-30, local run; not CI).
 | T1 | The target must be a commit object, not an annotated tag pointing at one | `git cat-file -t` (no dereference) | target = annotated tag OID of the target commit, CI/gates bound to it | target revision is a tag | pass |
 | T2 | The merge commit must be a commit object | `git cat-file -t` | `mergeCommit.oid` = annotated tag OID | merge commit … is a tag | pass |
 | T3 | The target is never a tree or blob | `git cat-file -t` | target = tree OID | target revision is a tree | pass |
+| T4 | SHA-256: an annotated tag target is still rejected | `git cat-file -t` | target = 64-hex tag OID | target revision is a tag | pass |
 | F1 | Non-canonical snapshot records never raise and never link (one class) | `proactive.snapshot_shape` | 15 subcases: PR `repo` list/empty, `number` dict/bool/0, `issue_refs` dict, string (`SNL-123`) or lower-case id, non-object PR, PRs as dict, issue id int, `state_type` list, issues as string, repositories list, path list | `snapshot …` shape reason | pass |
 | F2 | A canonical snapshot passes the shape check (no false positive) | `snapshot_shape` | none | no reason | pass |
 | X1 | Malformed analysis/required/evidence never raise | — | string required, list evidence, `[]` analysis | `ready: false` | pass |
@@ -117,12 +122,14 @@ Each guard below was disabled in a scratch copy and the matrix rerun. Every muta
 | exact target object type | 2 (T1, T3) |
 | exact merge object type | 1 (T2) |
 | overflow-safe timestamps | 4 (C11 subcases raised `OverflowError`) |
+| exact object id per repository object format (`_exact_oid`) | 3 (R6, P9, R7; R6/P9 returned `ready: true` on `54401e4`) |
 
 On the pre-fix code (`9d21a01`) rows T1–T3, F1, F2 and C11 fail or raise, so each reproduces its finding. The L rows were redesigned in the link-map pivot: PR free text (`issue_refs`, or the `closes` parser of `d8fba48`, now removed) is never implementation evidence.
 
 ## Shape, link and object rules
 - **Shape:** the presented snapshot must be in the canonical normalized form. That means `issues` is a list of objects with string ids, and `pull_requests` is a list of objects with a non-empty string `repo`, a positive integer `number`, and `issue_refs` as a list of canonical upper-case issue ids. `repositories` is `{name: {path: str}}`. Otherwise readiness reads nothing from it, so a wrong type can neither raise nor match by substring or dict membership.
 - **Implementation link:** the release gate accepts only the operator's **release link map** (`--links`): `[{"issue", "repo", "number"}]`, exactly those keys. It must be exhaustive for the required issues, name no other issue and contain no duplicates. Each entry must match a merged PR in the snapshot by exact `(repo, number)`, whose merge commit is then type- and ancestry-checked. PR free text (title, branch, body, `issue_refs`) is discovery and reconciliation only. The `closes` body parser of `d8fba48` was removed: quotes, code fences and follow-up wording defeated it, and no text rule is a sound proof. The map is **not cryptographically authenticated**. Its trust comes from being reviewed in the change that ships it, and flags such as `reviewed: true` are refused rather than trusted (L6, L10).
+- **Full object ids:** the target and every merge commit must be complete ids for the repository's object format (`git rev-parse --show-object-format`: 40 hex for sha1, 64 for sha256), and `git rev-parse --verify <oid>^{object}` must return the input literally. A 40-hex string in a SHA-256 repository is an abbreviation that git would otherwise resolve.
 - **Object types:** the target and every merge commit must have exact object type `commit` (`git cat-file -t`, no `^{commit}` dereference). Annotated tags, trees and blobs are rejected.
 
 ## Uniqueness rule

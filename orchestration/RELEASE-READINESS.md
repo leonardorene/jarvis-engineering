@@ -44,6 +44,7 @@ Caller booleans such as `completed: true` or `merged: true` are not evidence. Th
 - **Completion and merge:** the issue blocks when any of these holds:
   - the snapshot digest differs, or the issue is not `completed`;
   - the release link map (`--links`) has no entry for the issue, or a mapped `(repo, number)` is not a merged PR in the snapshot. PR free text (title, branch, body, `issue_refs`) is never evidence;
+  - the target or a merge commit is not a complete object id for the repository's object format (40 hex in sha1, 64 in sha256; it must resolve literally to itself), or
   - the target or a merge commit is not exactly a `commit` object (an annotated tag, tree or blob is rejected);
   - a merged PR has no full-SHA `merge_commit` or no repository path;
   - the target revision is absent from the repository;

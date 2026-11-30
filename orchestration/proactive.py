@@ -90,6 +90,28 @@ def _object_type(path, oid):
     return r.stdout.strip() if r.returncode == 0 else None
 
 
+OID_LENGTH = {'sha1': 40, 'sha256': 64}
+
+
+def _git_out(path, *args):
+    """Read-only git query returning stripped stdout, or None on failure."""
+    try: r = subprocess.run(['git', '-C', str(path), *args], capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError): return None
+    return r.stdout.strip() if r.returncode == 0 else None
+
+
+def _exact_oid(path, oid):
+    """None when `oid` is a complete object id of this repository, else the reason. Git resolves a shorter hex string as an
+    abbreviation (a 40-hex id is a prefix in a SHA-256 repository), so the length must match the repo's object format AND the
+    resolved id must equal the input literally."""
+    fmt = _git_out(path, 'rev-parse', '--show-object-format')
+    if fmt not in OID_LENGTH: return 'repository object format unknown'
+    if len(oid) != OID_LENGTH[fmt]: return f'is not a full {fmt} object id ({len(oid)} hex, needs {OID_LENGTH[fmt]})'
+    resolved = _git_out(path, 'rev-parse', '--verify', '--quiet', f'{oid}^{{object}}')
+    if resolved is None: return None  # absent: reported by the object-type / ancestry checks
+    return None if resolved == oid else f'resolves to a different object {resolved}'
+
+
 def _pr_shape(pr):
     """Reason when a snapshot PR record is not in canonical form, else None. Links are only read from canonical records."""
     if not isinstance(pr, dict): return 'pull request record is not an object'
@@ -229,6 +251,10 @@ def _provenance(issue, snapshot, revision, bound, targets):
         path = (repos.get(p.get('repo')) or {}).get('path')
         if not path: reasons.append(f'{ref}: repository path not in snapshot, merge ancestry not verifiable'); continue
         if not bound: continue
+        why = _exact_oid(path, revision)
+        if why: reasons.append(f'{ref}: target revision {why}'); continue
+        why = _exact_oid(path, mc)
+        if why: reasons.append(f'{ref}: merge commit {mc} {why}'); continue
         rt = _object_type(path, revision)
         if rt is None: reasons.append(f'{ref}: target revision not found in {p.get("repo")}'); continue
         if rt != 'commit': reasons.append(f'{ref}: target revision is a {rt}, not a commit'); continue

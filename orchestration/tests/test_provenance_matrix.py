@@ -499,4 +499,55 @@ class ProvenanceMatrix(unittest.TestCase):
             rel = json.loads(r.stdout)['release']; self.assertFalse(rel['ready']); self.assertIn('snapshot unreadable: JSONDecodeError', rel['reasons'])
 
 
+class ProvenanceMatrixSha256(unittest.TestCase):
+    """Rows for full object ids by repository object format: a 40-hex id is only an abbreviation in a SHA-256 repository."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.TemporaryDirectory(); repo = Path(cls.tmp.name) / 'r'; repo.mkdir(); cls.repo = repo
+        git(repo, 'init', '-q', '--object-format=sha256', '-b', 'main'); git(repo, 'commit', '-q', '--allow-empty', '-m', 'base')
+        git(repo, 'checkout', '-q', '-b', 'feat'); git(repo, 'commit', '-q', '--allow-empty', '-m', 'SNL-12')
+        git(repo, 'checkout', '-q', 'main'); git(repo, 'merge', '-q', '--no-ff', 'feat', '-m', 'Merge PR 12')
+        cls.merge = git(repo, 'rev-parse', 'HEAD')
+        git(repo, 'commit', '-q', '--allow-empty', '-m', 'after'); cls.target = git(repo, 'rev-parse', 'HEAD')
+        assert len(cls.merge) == len(cls.target) == 64
+
+    @classmethod
+    def tearDownClass(cls): cls.tmp.cleanup()
+
+    def chain(self, target, merge):
+        c = Chain(self.repo, merge, target)
+        return c
+
+    def test_R5_sha256_full_ids_are_ready(self):
+        self.assertEqual(self.chain(self.target, self.merge).run(), {'ready': True, 'revision': self.target, 'reasons': []})
+
+    def test_R6_sha256_target_abbreviated_to_40(self):
+        short = self.target[:40]
+        r = self.chain(short, self.merge).run()  # CI and gates are bound to the same 40-hex string
+        self.assertFalse(r['ready'])
+        self.assertIn(f'{ISSUE}: PR o/r#12: target revision is not a full sha256 object id (40 hex, needs 64)', r['reasons'])
+
+    def test_P9_sha256_merge_commit_abbreviated_to_40(self):
+        short = self.merge[:40]
+        r = self.chain(self.target, short).run()
+        self.assertFalse(r['ready'])
+        self.assertIn(f'{ISSUE}: PR o/r#12: merge commit {short} is not a full sha256 object id (40 hex, needs 64)', r['reasons'])
+
+    def test_T4_sha256_annotated_tag_target(self):
+        git(self.repo, 'tag', '-a', '-f', 'rel', self.target, '-m', 'release'); tag = git(self.repo, 'rev-parse', 'rel')
+        r = self.chain(tag, self.merge).run()
+        self.assertFalse(r['ready']); self.assertIn(f'{ISSUE}: PR o/r#12: target revision is a tag, not a commit', r['reasons'])
+
+    def test_R7_sha1_repo_rejects_64_hex(self):
+        with tempfile.TemporaryDirectory() as d:
+            repo = Path(d) / 'r'; repo.mkdir()
+            git(repo, 'init', '-q', '--object-format=sha1', '-b', 'main'); git(repo, 'commit', '-q', '--allow-empty', '-m', 'base')
+            merge = git(repo, 'rev-parse', 'HEAD'); git(repo, 'commit', '-q', '--allow-empty', '-m', 'after'); target = git(repo, 'rev-parse', 'HEAD')
+            self.assertTrue(Chain(repo, merge, target).run()['ready'])  # full SHA-1 keeps working
+            r = Chain(repo, merge, target + 'a' * 24).run()
+            self.assertFalse(r['ready'])
+            self.assertIn(f'{ISSUE}: PR o/r#12: target revision is not a full sha1 object id (64 hex, needs 40)', r['reasons'])
+
+
 if __name__ == '__main__': unittest.main()
