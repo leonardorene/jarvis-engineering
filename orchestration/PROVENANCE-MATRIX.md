@@ -12,7 +12,7 @@ raw tracker export + gh PR export (mergeCommit)       adapters.PR_FIELDS, contra
 
 The tests are in `tests/test_provenance_matrix.py`; each test name starts with its row id. Each row builds the whole chain from the raw fixtures against a temporary git repository (base → feature merged with `--no-ff` → target, plus an unmerged side commit). It then mutates **one** stage. Rows OK1/OK2 prove that the unmutated chain is ready, both in-process and through the three CLIs, so each negative is caused by its own mutation.
 
-Status: **51/51 pass** (2026-11-30, local run; not CI).
+Status: **57/57 pass** (2026-11-30, local run; not CI).
 
 ## Matrix
 
@@ -67,6 +67,12 @@ Status: **51/51 pass** (2026-11-30, local run; not CI).
 | G5 | A stronger declared profile adds gates | quality policy | `integration` | gate integration not passed | pass |
 | G6 | Unknown declared profile blocks | quality policy | `made_up` | declared profile unknown | pass |
 | G7 | Caller booleans are not evidence | snapshot | issue started, PR open, `completed/merged: true`, analysis says closed | not completed + no merged PR | pass |
+| U1 | One record per issue id: a duplicate can't let the favourable record win | snapshot `issues` | raw export: SNL-12 canceled **then** completed (digest matches) | duplicate issue id | pass |
+| U2 | Same, independent of order | snapshot `issues` | completed then canceled | duplicate issue id | pass |
+| U3 | Ids compare case-insensitively | snapshot `issues` | `snl-12` canceled next to `SNL-12` | duplicate issue id | pass |
+| U4 | One record per (repo, number) PR | snapshot `pull_requests` | PR #12 merged + PR #12 open | duplicate pull request o/r#12 | pass |
+| U5 | PR numbers compare as text | snapshot `pull_requests` | `12` and `"12"` (hand-built snapshot, analysed, digest matches) | duplicate pull request o/r#12 | pass |
+| U6 | Same number in another repo is a different PR (no false positive) | `(repo, number)` | o/r#12 + o/other#12 | no uniqueness reason | pass |
 | X1 | Malformed analysis/required/evidence never raise | — | string required, list evidence, `[]` analysis | `ready: false` | pass |
 | X2 | CLI reports unreadable inputs without a traceback | CLI | broken analysis / snapshot JSON | exit 1 / `snapshot unreadable` | pass |
 
@@ -83,6 +89,10 @@ Each guard below was disabled in a scratch copy and the matrix rerun. Every muta
 | same-instant conflict | 1 |
 | CI SHA filter | 2 |
 | canceled rejection | 1 |
+| snapshot uniqueness | 5 (U1–U5; reproduced the reported `ready: true` before the fix) |
+
+## Uniqueness rule
+Readiness checks uniqueness on the presented snapshot, after the digest matches and before any completion or merge decision. A duplicate issue id or `(repo, number)` makes the snapshot ambiguous. Readiness then reports it and takes no completion, merge or gate decision from that snapshot, so the result is `ready: false`. `build_snapshot`/`analyze` are unchanged, so legacy snapshots are still read. They simply cannot be released while ambiguous.
 
 ## Trust boundaries that remain (blocked, not inferred)
 - The raw exports, CI history and gate results reach the chain as operator-supplied files. The chain proves they are **mutually consistent and bound to one revision**. It does not prove that GitHub, Linear or CI produced them. That needs signed provenance (for example signed attestations from CI), and no contract defines a signer or a key today.

@@ -309,6 +309,37 @@ class ProvenanceMatrix(unittest.TestCase):
         self.c.evidence[ISSUE].update(completed=True, merged=True, revision=self.target)
         self.blocked(f"{ISSUE}: snapshot state 'started' is not completed", f'{ISSUE}: no merged pull request linked in snapshot')
 
+    # ---- U: record uniqueness in the (digest-matching) snapshot -------------------------------------------------------------
+    def test_U1_duplicate_issue_canceled_then_completed(self):
+        i = self.c.raw_issue(ISSUE); self.c.backlog = [{**i, 'statusType': 'canceled'}] + self.c.backlog
+        self.blocked(f"snapshot has duplicate issue id {ISSUE.casefold()!r}")
+
+    def test_U2_duplicate_issue_completed_then_canceled(self):
+        i = self.c.raw_issue(ISSUE); self.c.backlog = self.c.backlog + [{**i, 'statusType': 'canceled'}]
+        self.blocked(f"snapshot has duplicate issue id {ISSUE.casefold()!r}")
+
+    def test_U3_duplicate_issue_id_differs_only_in_case(self):
+        i = self.c.raw_issue(ISSUE); self.c.backlog = self.c.backlog + [{**i, 'id': ISSUE.lower(), 'statusType': 'canceled'}]
+        self.blocked(f"snapshot has duplicate issue id {ISSUE.casefold()!r}")
+
+    def test_U4_duplicate_pr_merged_and_open(self):
+        self.c.prs.append({**self.c.raw_pr(12), 'state': 'OPEN', 'mergeCommit': None})
+        self.blocked('snapshot has duplicate pull request o/r#12')
+
+    def test_U5_duplicate_pr_number_as_text(self):
+        # build_snapshot cannot even sort int/str numbers, so a hand-made snapshot is analysed directly (digest matches)
+        snap, _ = self.c.build()
+        snap['pull_requests'].append({**next(x for x in snap['pull_requests'] if x['number'] == 12), 'number': '12', 'state': 'closed'})
+        a = json.loads(json.dumps(pipeline.analyze(snap, adapters.load_json(FX / 'context.json'))))
+        r = p.release_readiness(a, [ISSUE], self.c.ci, self.c.evidence, self.target, snap, self.c.required_checks)
+        self.assertFalse(r['ready']); self.assertIn('snapshot has duplicate pull request o/r#12', r['reasons'])
+
+    def test_U6_same_number_in_other_repo_is_distinct(self):
+        snap, a = self.c.build()
+        other = copy.deepcopy(snap); other['pull_requests'].append({**next(x for x in snap['pull_requests'] if x['number'] == 12), 'repo': 'o/other'})
+        self.assertEqual(p.snapshot_uniqueness(other), [])
+        self.assertEqual(p.snapshot_uniqueness(snap), [])
+
     # ---- X: robustness -----------------------------------------------------------------------------------------------------------
     def test_X1_malformed_inputs_never_raise(self):
         snap, a = self.c.build()

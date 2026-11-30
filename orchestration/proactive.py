@@ -118,6 +118,23 @@ def canonical_gates(analysis, issue, profile, profiles, recomputed=None):
     return gates, reasons
 
 
+def snapshot_uniqueness(snapshot):
+    """Reasons when the snapshot holds two records for one issue id or one (repo, number) PR: a last-record-wins dict could then
+    pick the favourable one (e.g. canceled + completed). Ids compare case-insensitively, PR numbers as text."""
+    out, seen = [], {}
+    for x in snapshot.get('issues') or []:
+        k = str(x.get('id')).casefold() if isinstance(x, dict) else None
+        seen[k] = seen.get(k, 0) + 1
+    out += [f'snapshot has duplicate issue id {k!r}' for k, n in sorted(seen.items(), key=lambda kv: str(kv[0])) if n > 1]
+    seen = {}
+    for x in snapshot.get('pull_requests') or []:
+        k = (str(x.get('repo')).casefold(), str(x.get('number'))) if isinstance(x, dict) else None
+        seen[k] = seen.get(k, 0) + 1
+    out += [f'snapshot has duplicate pull request {k[0]}#{k[1]}' if k else 'snapshot has malformed pull request records'
+            for k, n in sorted(seen.items(), key=lambda kv: str(kv[0])) if n > 1]
+    return out
+
+
 def _provenance(issue, snapshot, revision, bound):
     """Completion and merge proven from the normalized v0.5 snapshot (tracker + VCS, `intel.contracts.build_snapshot`) and a local
     read-only git ancestry check; caller booleans are not evidence."""
@@ -173,6 +190,9 @@ def release_readiness(analysis, required, ci=(), evidence=None, revision=None, s
         if not isinstance(expected, str): reasons.append('analysis carries no snapshot digest (re-run analyze)'); snapshot = None
         elif actual != expected: reasons.append('snapshot digest differs from the one the analysis consumed'); snapshot = None
     recomputed = None
+    if snapshot is not None:
+        dup = snapshot_uniqueness(snapshot)
+        if dup: reasons += dup; snapshot = None  # ambiguous snapshot: no completion/merge decision is taken from it
     if snapshot is not None:
         try: recomputed = pipeline.assess_all(snapshot['issues'])
         except (KeyError, TypeError, AttributeError, ValueError): reasons.append('snapshot issues malformed, gates not recomputable'); snapshot = None

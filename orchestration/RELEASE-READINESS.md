@@ -38,6 +38,7 @@ Caller booleans such as `completed: true` or `merged: true` are not evidence. Th
   The assessment is also **recomputed from the digest-verified snapshot** (`pipeline.assess_all`). Its gates are always required, and an analysis or mission whose gate set differs from the recomputed one is rejected. An edited analysis therefore cannot drop a gate.
 
   Each gate must be `pass` at the target revision. A gate that passed on another revision, a bare `"pass"` string (legacy) or a missing gate blocks. An issue without an assessment blocks, and so does an unknown canonical or declared profile.
+- **Uniqueness:** the presented snapshot must hold one record per issue id (case-insensitive) and one per `(repo, number)` pull request. A duplicate blocks before any completion or merge decision, even when the digest matches, because a last-record-wins lookup could pick the favourable record.
 - **Completion and merge:** the issue blocks when any of these holds:
   - the snapshot digest differs, or the issue is not `completed`;
   - there is no merged linked PR;
