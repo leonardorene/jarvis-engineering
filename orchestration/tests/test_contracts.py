@@ -17,6 +17,7 @@ def record():
         'ownership':{'coordinator_id':'agent-c','executor_id':'agent-a','reviewer_id':'agent-b'},
         'review':{'required':True,'status':'passed','evidence_ref':'review/1'},
         'quality_profile':'service_logic',
+        'required_gates':['unit'],
         'worktree':{'path':'worktrees/example','branch':'topic/example','head':'abcdef012345'},
         'artifacts':[{'kind':'diff','ref':'git:abcdef012345'}],
         'evidence':[{'kind':'review','ref':'review/1','status':'observed'}, {'kind':'test','ref':'test/1','status':'observed'}],
@@ -64,7 +65,7 @@ class ContractsTests(unittest.TestCase):
         self.assertIn('cost: context executor usage has no source',validate('cost',unsourced))
 
     def test_coordinator_transfer_requires_authorization_and_preserves_evidence(self):
-        a=record(); a['state']='validating'; a['evidence'].append({'kind':'note','ref':'note/1','status':'observed'}); b=copy.deepcopy(a); b['state']='complete'; b['ownership']['coordinator_id']='agent-new'
+        a=record(); a['state']='validating'; a['evidence'].append({'kind':'note','ref':'note/1','status':'observed'}); b=copy.deepcopy(a); b['state']='handoff'; b['ownership']['coordinator_id']='agent-new'
         grant={'previous_coordinator_id':'agent-c','new_coordinator_id':'agent-new','authorization_ref':'owner/1'}
         self.assertIn('coordinator changed without separate authorization',validate_handoff(a,b))
         self.assertIn('coordinator transfer authorization lacks observed evidence',validate_handoff(a,b,coordinator_transfer=grant))
@@ -89,6 +90,19 @@ class ContractsTests(unittest.TestCase):
     def test_pending_acceptance_cannot_complete(self):
         data=record(); data['acceptance'][0].update(status='pending',evidence_ref=None)
         self.assertIn('acceptance: required check remains open',validate('execution',data))
+
+    def test_mission_specific_gates_beyond_profile_are_required(self):
+        data=record(); data['required_gates']=['unit','core_e2e']
+        self.assertIn('quality: missing required core_e2e gate',validate('execution',data))
+        data['tests'].append({'id':'core_e2e','required':True,'status':'passed','evidence_ref':'test/1'})
+        self.assertEqual(validate('execution',data),[])
+
+    def test_handoff_cannot_drop_required_gates_or_complete_without_mission(self):
+        old=record(); old['state']='validating'; old['required_gates']=['unit','core_e2e']
+        new=copy.deepcopy(old); new['state']='complete'; new['required_gates']=['unit']
+        errors=validate_handoff(old,new)
+        self.assertIn('quality: required mission gates downgraded during handoff',errors)
+        self.assertIn('quality: mission contract required for completed handoff',errors)
 
     def test_pass_requires_evidence_and_independent_review(self):
         data=record(); data['tests'][0]['evidence_ref']=None

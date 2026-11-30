@@ -123,8 +123,19 @@ def doctor(home=None, root=ROOT):
 # ---- install / upgrade / rollback --------------------------------------------------------------------------------------
 def _hash_tree(d):
     d, h = Path(d), hashlib.sha256()
-    files = [p for p in d.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.name != 'MANIFEST.json']
+    files = [p for p in d.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.relative_to(d) != Path('MANIFEST.json')]
     for p in sorted(files, key=lambda p: str(p.relative_to(d))): h.update(str(p.relative_to(d)).encode()); h.update(p.read_bytes())
+    return h.hexdigest()
+
+
+def _hash_payload(root):
+    root, h = Path(root), hashlib.sha256()
+    files = []
+    for item in PAYLOAD:
+        path = root / item
+        files.extend([path] if path.is_file() else (p for p in path.rglob('*') if p.is_file() and '__pycache__' not in p.parts) if path.is_dir() else [])
+    for p in sorted(files, key=lambda p: str(p.relative_to(root))):
+        h.update(str(p.relative_to(root)).encode()); h.update(p.read_bytes())
     return h.hexdigest()
 
 
@@ -149,12 +160,16 @@ def install(target, version, src=ROOT):
     stage = Path(target) / f'.stage-{version}'
     if stage.exists(): shutil.rmtree(stage)
     stage.mkdir(parents=True)
+    source_digest = _hash_payload(src)
     for m in PAYLOAD:
         s = Path(src) / m
         if s.is_dir(): shutil.copytree(s, stage / m, ignore=shutil.ignore_patterns('__pycache__'))
         elif s.exists(): shutil.copy2(s, stage / m)
         else: shutil.rmtree(stage); raise FileNotFoundError(f'payload missing: {m}')
     digest = _hash_tree(stage)
+    if digest != source_digest or _hash_payload(src) != source_digest:
+        shutil.rmtree(stage)
+        raise ValueError('source and staged payload integrity mismatch')
     (stage / 'MANIFEST.json').write_text(json.dumps({'version': version, 'sha256': digest, 'installed_at': _now()}, indent=2))
     (Path(target) / 'versions').mkdir(exist_ok=True)
     stage.rename(dest)

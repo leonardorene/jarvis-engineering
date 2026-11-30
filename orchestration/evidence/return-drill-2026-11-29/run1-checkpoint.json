@@ -52,5 +52,8 @@
   ],
   "blockers": [],
   "state": "implementing",
-  "next_step": "Developer sends compact result via reply thread"
+  "next_step": "Developer sends compact result via reply thread",
+  "required_gates": [
+    "unit"
+  ]
 }

@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from providers import check_record, provider_modes, select
 
 NOW = datetime(2026, 11, 29, 19, 20, tzinfo=timezone.utc)
-EXAMPLES = json.loads((Path(__file__).resolve().parents[1] / 'examples/providers-2026-11-29.json').read_text())
+EXAMPLES = json.loads((Path(__file__).resolve().parents[1] / 'examples/providers-fixture.json').read_text())
 
 
 def fresh(name, tier='low', used=10):

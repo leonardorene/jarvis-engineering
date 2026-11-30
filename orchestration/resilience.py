@@ -4,14 +4,18 @@
 Advisory only: roles are signals, not locks. Nothing here stops a running agent from writing.
 """
 import argparse
+import base64
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
+import tempfile
 
 from validate import validate_handoff
+
+MAX_CHECKPOINT_FILE_BYTES = 1_048_576
 
 
 def sha256_file(path):
@@ -28,6 +32,16 @@ def load_chain(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
 
 
+def _checkpoint_target(root, rel):
+    path, root = Path(rel), Path(root).resolve()
+    if not rel or path.is_absolute() or '..' in path.parts:
+        raise ValueError(f'unsafe checkpoint path: {rel}')
+    target = root / path
+    if not target.resolve().is_relative_to(root):
+        raise ValueError(f'checkpoint path escapes root: {rel}')
+    return target
+
+
 def verify_chain(entries, root=None):
     """Check sequence, links, digests and one task; with root, also the latest entry's file hashes."""
     errors, prev = [], None
@@ -39,7 +53,9 @@ def verify_chain(entries, root=None):
         prev = e.get('entry_sha256')
     if root and entries:
         for rel, digest in entries[-1]['files'].items():
-            target = Path(root) / rel
+            try: target = _checkpoint_target(root, rel)
+            except ValueError as exc:
+                errors.append(str(exc)); continue
             if not target.is_file(): errors.append(f'{rel}: missing')
             elif sha256_file(target) != digest: errors.append(f'{rel}: changed since checkpoint')
     return errors
@@ -50,12 +66,50 @@ def append_checkpoint(chain_path, task_id, root, rel_files, note, git_head=None,
     errors = verify_chain(entries)
     if errors: raise ValueError('refusing to extend a broken chain: ' + '; '.join(errors))
     if entries and entries[0]['task_id'] != task_id: raise ValueError('task differs from chain')
+    contents = {}
+    for rel in sorted(rel_files):
+        target = _checkpoint_target(root, rel)
+        if target.stat().st_size > MAX_CHECKPOINT_FILE_BYTES: raise ValueError(f'checkpoint file too large: {rel}')
+        contents[rel] = base64.b64encode(target.read_bytes()).decode('ascii')
     entry = {'seq': len(entries) + 1, 'task_id': task_id, 'prev_sha256': entries[-1]['entry_sha256'] if entries else None,
              'created_at': (now or datetime.now(timezone.utc)).isoformat(), 'git_head': git_head, 'note': note,
-             'files': {rel: sha256_file(Path(root) / rel) for rel in sorted(rel_files)}}
+             'files': {rel: hashlib.sha256(base64.b64decode(contents[rel])).hexdigest() for rel in sorted(rel_files)},
+             'contents': contents}
     entry['entry_sha256'] = _digest(entry)
-    with open(chain_path, 'a') as f: f.write(json.dumps(entry, sort_keys=True) + '\n')
+    flags = os.O_WRONLY | os.O_APPEND | os.O_CREAT | getattr(os, 'O_NOFOLLOW', 0)
+    fd = os.open(chain_path, flags, 0o600)
+    with os.fdopen(fd, 'a') as f:
+        os.fchmod(f.fileno(), 0o600)
+        f.write(json.dumps(entry, sort_keys=True) + '\n'); f.flush(); os.fsync(f.fileno())
     return entry
+
+
+def restore_checkpoint(entries, root, expected_sha256):
+    """Restore only from a hash-chain tip whose independently retained digest matches."""
+    errors = verify_chain(entries)
+    if errors or not entries: raise ValueError('invalid checkpoint: ' + '; '.join(errors or ['empty chain']))
+    tip = entries[-1]
+    if tip.get('entry_sha256') != expected_sha256: raise ValueError('checkpoint anchor mismatch')
+    root = Path(root).resolve()
+    pending = []
+    for rel, digest in tip['files'].items():
+        if rel not in tip.get('contents', {}):
+            raise ValueError(f'unsafe or missing checkpoint content: {rel}')
+        data = base64.b64decode(tip['contents'][rel], validate=True)
+        if hashlib.sha256(data).hexdigest() != digest: raise ValueError(f'checkpoint content hash mismatch: {rel}')
+        target = _checkpoint_target(root, rel)
+        pending.append((rel, target, data))
+    restored = []
+    for rel, target, data in pending:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        fd, temp_name = tempfile.mkstemp(prefix='.jarvis-restore-', dir=target.parent)
+        try:
+            with os.fdopen(fd, 'wb') as file:
+                file.write(data); file.flush(); os.fsync(file.fileno())
+            os.replace(temp_name, target); restored.append(rel)
+        finally:
+            if os.path.exists(temp_name): os.unlink(temp_name)
+    return restored
 
 
 def ownership_conflicts(claims):
@@ -151,7 +205,7 @@ def _result(decision, released, valid, reasons, worktree=False, write=False):
             'worktree_isolated': worktree, 'write_permission_isolated': write, 'reasons': reasons}
 
 
-def recovery_plan(chain, holder, claims, successor_path=None, old_path=None, handoff=None):
+def recovery_plan(chain, holder, claims, successor_path=None, old_path=None, handoff=None, mission=None):
     """Decide how a task may resume. Fails closed.
 
     handoff: (previous_execution, current_execution, transfer_record) for the standard path; the contract is only
@@ -177,7 +231,7 @@ def recovery_plan(chain, holder, claims, successor_path=None, old_path=None, han
     if not held:
         if not successor_path: return _result('blocked', True, False, ['role absent, but no recovered workspace to verify against checkpoint'])
         if not handoff: return _result('blocked', True, False, ['role absent is not enough: full transfer contract validation required'])
-        problems = validate_handoff(*handoff)
+        problems = validate_handoff(*handoff, mission=mission)
         if problems: return _result('blocked', True, False, ['transfer contract invalid'] + problems)
         return _result('transfer', True, True, ['role released and transfer contract validated'])
     reasons = ['holder unavailable and still holds its role: standard transfer cannot be validated']
@@ -198,7 +252,8 @@ def main():
     i = sub.add_parser('isolation'); i.add_argument('path'); i.add_argument('--base', required=True); i.add_argument('--old', required=True)
     args = p.parse_args()
     if args.cmd == 'append':
-        print(json.dumps(append_checkpoint(args.chain, args.task, args.root, args.files, args.note, args.git_head)))
+        entry = append_checkpoint(args.chain, args.task, args.root, args.files, args.note, args.git_head)
+        print(json.dumps({'seq': entry['seq'], 'entry_sha256': entry['entry_sha256']}))
         return
     errors = verify_chain(load_chain(args.chain), args.root) if args.cmd == 'verify' else verify_isolated_worktree(args.path, args.base, args.old)
     if errors: raise SystemExit('\n'.join(errors))

@@ -5,7 +5,7 @@ Status: **offline-validated helpers, plus one live drill with simulated owner un
 | Increment | Delivered | Entry point | Test |
 | --- | --- | --- | --- |
 | 1. Resilience | hash-chained incremental checkpoints; worktree isolation check; ownership conflict check (same role, scope or worktree, different agent); orphan recovery plan | `resilience.py` | `tests/test_resilience.py` |
-| 2. Provider intelligence | `provider` contract with origin per fact (`telemetry_fresh`, `telemetry_cached`, `operator_observed`, `unknown`); modes normal / degraded / conservation / suspended; deterministic selection; 20% reserve; `auto_enabled: false` is never auto-routed | `providers.py`, `contracts/provider*.json`, `examples/providers-2026-11-29.json` | `tests/test_providers.py` |
+| 2. Provider intelligence | `provider` contract with origin per fact (`telemetry_fresh`, `telemetry_cached`, `operator_observed`, `unknown`); modes normal / degraded / conservation / suspended; deterministic selection; 20% reserve; `auto_enabled: false` is never auto-routed | `providers.py`, `contracts/provider*.json`, `examples/providers-fixture.json` | `tests/test_providers.py` |
 | 3. Economy | bootstrap budget by complexity; progressive search stages; lowest sufficient model; tokens/time per accepted delivery, `null` when unmeasured | `economy.py`, `contracts/economy-policy.json` | `tests/test_economy.py` |
 
 ## Rules that matter
@@ -52,7 +52,7 @@ Open, none resolved by this branch:
 1. **Real unavailability not exercised:** a crashed, hung or still-writing owner; the drill simulated it with an idle, reachable owner.
 2. **`agent stop` / `--cascade` not exercised** in any drill.
 3. **No native orphaned-role recovery** in Traycer CLI 1.5.4 (only the holder can relinquish); `chmod` write protection is reversible and does not bind agents of the same user.
-4. **Cross-provider fallback never run.** Codex (5h window, resets 2026-11-29T20:42Z) and Claude (weekly window, resets 2026-11-30T06:59Z) were at their limits at last read; Antigravity stays disabled pending Google/Traycer replies.
-5. **Metrics unmeasured:** tokens, cost and quota telemetry for Copilot are `null`; the 319/1500 AIC figure is operator-reported.
+4. **Historical branch scope:** this v0.4 branch did not run cross-provider fallback. Later synthetic multiprovider evidence is recorded in `INTEGRATION.md`. Antigravity remains disabled for automatic routing.
+5. **Metrics unmeasured:** provider token, cost and quota usage are `null`; no account usage observations are distributed.
 6. **memory-core CI incident undetermined:** not reproduced in 20 bounded local runs (see `evidence/ci-incident-memory-core/`).
 7. **Review and merge pending:** PR #3 is ready for review against `codex/jarvis-v0.3-contracts`, which is itself unmerged (PR #2). v0.5.0 work happens in another session and is not touched here.

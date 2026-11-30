@@ -1,14 +1,17 @@
 import json
+import copy
 import multiprocessing
 import shutil
 import sys
 import tempfile
+from unittest.mock import patch
 from pathlib import Path
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import e2e
 import jarvis
+from validate import validate, validate_execution_for_mission, validate_handoff
 
 
 def _emit10(h):
@@ -26,6 +29,33 @@ class PlatformTests(unittest.TestCase):
         r = e2e.run(tamper_checkpoint=True)
         rec = next(s for s in r['stages'] if s['stage'] == 'recovery')
         self.assertTrue(r['ok']); self.assertTrue(rec['detail']['recovered']); self.assertTrue(rec['detail']['detected'])
+
+    def test_extra_mission_gate_cannot_be_omitted_from_complete_execution(self):
+        snap, ctx, recs = e2e.fixtures()
+        analysis = e2e.pipeline.analyze(snap, ctx, recs, e2e.NOW)
+        iid = analysis['prioritization']['ranking'][0]['id']
+        mission = copy.deepcopy(analysis['missions'][iid]['mission'])
+        extra = next(g for g in ('contract', 'core_e2e', 'client_e2e') if g not in mission['quality_gates']['gates'])
+        mission['quality_gates']['spec_required_gates'].append(extra)
+        ex = e2e.execution_for(mission, 'abcdef012345')
+        self.assertEqual(validate_execution_for_mission(mission, ex), [])
+        ex['tests'] = [t for t in ex['tests'] if t['id'] != extra]
+        ex['required_gates'].remove(extra)
+        self.assertEqual(validate('execution', ex), [])
+        self.assertIn('quality: execution gates differ from mission requirements', validate_execution_for_mission(mission, ex))
+
+    def test_completed_handoff_checks_canonical_mission(self):
+        snap, ctx, recs = e2e.fixtures()
+        analysis = e2e.pipeline.analyze(snap, ctx, recs, e2e.NOW)
+        iid = analysis['prioritization']['ranking'][0]['id']
+        mission = analysis['missions'][iid]['mission']
+        complete = e2e.execution_for(mission, 'abcdef012345')
+        previous = copy.deepcopy(complete); previous['state'] = 'validating'
+        self.assertEqual(validate_handoff(previous, complete, mission=mission), [])
+        self.assertIn('quality: mission contract required for completed handoff', validate_handoff(previous, complete))
+        legacy = copy.deepcopy(complete); legacy.pop('required_gates')
+        self.assertEqual(validate('execution', legacy), [])
+        self.assertIn('quality: mission gate inventory missing from execution', validate_execution_for_mission(mission, legacy))
 
     def test_e2e_negative_scenarios_stop_at_the_right_stage(self):
         cases = {
@@ -85,8 +115,31 @@ class PlatformTests(unittest.TestCase):
             self.assertEqual(jarvis.verify_install(t), {'ok': True, 'version': '1'})
             self.assertFalse((t / 'versions' / '2').exists())
 
+    def test_install_rejects_source_mutation_during_copy(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / 'src'; shutil.copytree(jarvis.ROOT, src, ignore=shutil.ignore_patterns('__pycache__'))
+            target = Path(d) / 'target'; original = jarvis._hash_payload; calls = 0
+            def mutate(root):
+                nonlocal calls
+                calls += 1
+                if Path(root) == src and calls == 2: (src / 'jarvis.py').write_text('changed')
+                return original(root)
+            with patch.object(jarvis, '_hash_payload', side_effect=mutate):
+                with self.assertRaisesRegex(ValueError, 'integrity mismatch'): jarvis.install(target, '1', src=src)
+            self.assertFalse((target / 'versions' / '1').exists())
+
+    def test_installed_manifest_only_excludes_generated_root_manifest(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / 'src'; shutil.copytree(jarvis.ROOT, src, ignore=shutil.ignore_patterns('__pycache__'))
+            (src / 'examples' / 'MANIFEST.json').write_text('{"fixture": true}')
+            target = Path(d) / 'target'
+            jarvis.install(target, '1', src=src)
+            self.assertTrue(jarvis.verify_install(target)['ok'])
+            (target / 'versions' / '1' / 'examples' / 'MANIFEST.json').write_text('{"fixture": false}')
+            self.assertFalse(jarvis.verify_install(target)['ok'])
+
     def test_route_blocks_invalid_registry(self):
-        recs = json.loads((jarvis.ROOT / 'examples/providers-2026-11-29.json').read_text())
+        recs = json.loads((jarvis.ROOT / 'examples/providers-fixture.json').read_text())
         self.assertNotEqual(jarvis.route(recs, 'low')['decision'], 'invalid_registry')
         broken = json.loads(json.dumps(recs)); broken[0]['quota']['state'] = 'available'; broken[0]['quota']['source_ref'] = None
         for bad in (broken, [], {}, [*recs, 'x'], [*recs, {'provider': 'x'}]):

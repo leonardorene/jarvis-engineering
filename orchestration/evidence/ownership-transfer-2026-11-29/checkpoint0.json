@@ -52,5 +52,8 @@
   ],
   "blockers": [],
   "state": "implementing",
-  "next_step": "Executor implements add and sub, replies; successor implements mul"
+  "next_step": "Executor implements add and sub, replies; successor implements mul",
+  "required_gates": [
+    "unit"
+  ]
 }

@@ -103,6 +103,8 @@ def validate(kind, data, now=None):
         if data['state'] == 'transferred' and not (data['previous_agent_stopped'] and data['previous_role_released'] and data['new_owner_claim_verified']):
             errors.append('transfer requires stopped and released previous executor and verified new owner')
     if kind == 'execution':
+        if len(data.get('required_gates', [])) != len(set(data.get('required_gates', []))):
+            errors.append('quality: duplicate required gate')
         if data['ownership']['executor_id'] != data['executor']['agent_id']:
             errors.append('ownership executor differs from executor agent')
         refs = {item['ref']: item['status'] for item in data['evidence']}
@@ -123,6 +125,7 @@ def validate(kind, data, now=None):
             if not data['acceptance']: errors.append('acceptance: no criteria recorded')
             policy = json.loads((ROOT/'contracts/quality-policy.json').read_text())
             required = policy['profiles'][data['quality_profile']]
+            required = set(required) | set(data.get('required_gates', []))
             checks = {check['id']: check for check in data['tests']}
             for gate in required:
                 if gate == 'independent_review':
@@ -139,16 +142,39 @@ def validate(kind, data, now=None):
     return errors
 
 
+def validate_execution_for_mission(mission, execution):
+    """Bind a completed execution's declared gates to the immutable mission input."""
+    errors = validate('mission', mission) + validate('execution', execution)
+    if errors: return errors
+    if 'required_gates' not in execution:
+        return ['quality: mission gate inventory missing from execution']
+    required = set(mission['quality_gates']['gates']) | set(mission['quality_gates']['spec_required_gates'])
+    if set(execution['required_gates']) != required:
+        errors.append('quality: execution gates differ from mission requirements')
+    if execution['quality_profile'] not in mission['quality_gates']['profiles']:
+        errors.append('quality: execution profile differs from mission')
+    if execution['task']['id'] != mission['mission_id']:
+        errors.append('quality: execution task differs from mission')
+    if execution['task']['source_ref'] not in {ref['ref'] for ref in mission['source_refs']}:
+        errors.append('quality: execution source differs from mission')
+    return errors
+
+
 def validate_transition(previous, current):
     lifecycle = json.loads((ROOT/'contracts/lifecycle.json').read_text())
     return current in lifecycle['transitions'].get(previous, [])
 
 
-def validate_handoff(previous, current, transfer=None, coordinator_transfer=None):
+def validate_handoff(previous, current, transfer=None, coordinator_transfer=None, mission=None):
     errors = validate('execution', previous) + validate('execution', current)
     if errors: return errors
     if previous['task']['id'] != current['task']['id']: errors.append('handoff task changed')
     if previous['quality_profile'] != current['quality_profile']: errors.append('quality profile changed during handoff')
+    if not set(previous.get('required_gates', [])) <= set(current.get('required_gates', [])):
+        errors.append('quality: required mission gates downgraded during handoff')
+    if current['state'] == 'complete':
+        if mission is None: errors.append('quality: mission contract required for completed handoff')
+        else: errors += validate_execution_for_mission(mission, current)
     if not validate_transition(previous['state'], current['state']): errors.append('invalid lifecycle transition')
     old_coord, new_coord = previous['ownership']['coordinator_id'], current['ownership']['coordinator_id']
     if old_coord != new_coord:
@@ -227,23 +253,29 @@ def main():
     parser.add_argument('--transfer', type=Path)
     parser.add_argument('--coordinator-transfer', type=Path)
     parser.add_argument('--execution', type=Path)
+    parser.add_argument('--mission', type=Path)
     args = parser.parse_args()
     if args.kind == 'handoff':
         if args.next_file is None: parser.error('handoff requires previous and current files')
         transfer = json.loads(args.transfer.read_text()) if args.transfer else None
         grant = json.loads(args.coordinator_transfer.read_text()) if args.coordinator_transfer else None
-        errors = validate_handoff(json.loads(args.file.read_text()),json.loads(args.next_file.read_text()),transfer,grant)
+        mission = json.loads(args.mission.read_text()) if args.mission else None
+        errors = validate_handoff(json.loads(args.file.read_text()),json.loads(args.next_file.read_text()),transfer,grant,mission)
     else:
         if args.next_file or args.transfer: parser.error('extra file or transfer only valid for handoff')
         data = json.loads(args.file.read_text())
         if args.execution:
             if args.kind != 'metrics': parser.error('--execution only valid for metrics')
             errors = validate_metrics_against_execution(data,json.loads(args.execution.read_text()))
+        elif args.mission:
+            if args.kind != 'execution': parser.error('--mission only valid for execution')
+            errors = validate_execution_for_mission(json.loads(args.mission.read_text()), data)
         else:
             errors = validate(args.kind, data)
     if errors:
         raise SystemExit('\n'.join(errors))
-    print(f'{args.kind} contract passed' + (' (record validation only, not operational enforcement)' if args.kind == 'cost' else ''))
+    scope = ' (record only; use --mission for mission gate validation)' if args.kind == 'execution' and not args.mission else ' (record validation only, not operational enforcement)' if args.kind == 'cost' else ''
+    print(f'{args.kind} contract passed' + scope)
 
 
 if __name__ == '__main__': main()

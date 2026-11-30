@@ -21,7 +21,7 @@ import proactive
 import providers
 import resilience
 from intel import adapters, contracts, pipeline
-from validate import ROOT, validate
+from validate import ROOT, validate, validate_execution_for_mission
 
 NOW = datetime(2026, 11, 29, 19, 20, tzinfo=timezone.utc)
 TS = '2026-11-29T19:20:00Z'
@@ -31,13 +31,14 @@ FIX = ROOT / 'intel' / 'fixtures'
 def fixtures():
     prs = [contracts.normalize_pr(p, 'o/r') for p in adapters.load_json(FIX / 'prs.json')]
     snap = contracts.build_snapshot(adapters.load_linear_export(FIX / 'backlog.json'), prs, adapters.load_json(FIX / 'executions.json'))
-    return snap, adapters.load_json(FIX / 'context.json'), adapters.load_json(ROOT / 'examples/providers-2026-11-29.json')
+    return snap, adapters.load_json(FIX / 'context.json'), adapters.load_json(ROOT / 'examples/providers-fixture.json')
 
 
 def execution_for(mission, head, ok=True):
     """Execution handoff satisfying the mission's own gates; ok=False omits the last required gate (negative scenario)."""
-    gates = [g for g in mission['quality_gates']['gates'] if g != 'independent_review']
-    review = 'independent_review' in mission['quality_gates']['gates']
+    required = set(mission['quality_gates']['gates']) | set(mission['quality_gates']['spec_required_gates'])
+    gates = [g for g in sorted(required) if g != 'independent_review']
+    review = 'independent_review' in required
     if not ok: gates = gates[:-1]
     ev = [{'kind': 'test', 'ref': 'test/1', 'status': 'observed'}, {'kind': 'delegation', 'ref': 'stand-in-executor', 'status': 'simulated'}]
     if review: ev.append({'kind': 'review', 'ref': 'review/1', 'status': 'observed'})
@@ -46,6 +47,7 @@ def execution_for(mission, head, ok=True):
             'ownership': {'coordinator_id': 'coordinator', 'executor_id': 'stand-in', 'reviewer_id': 'reviewer-stand-in' if review else None},
             'review': {'required': review, 'status': 'passed' if review else 'not_applicable', 'evidence_ref': 'review/1' if review else None},
             'quality_profile': mission['quality_gates']['profiles'][0],
+            'required_gates': sorted(required),
             'worktree': {'path': 'tmp', 'branch': 'e2e', 'head': head}, 'artifacts': [{'kind': 'file', 'ref': 'out.txt'}], 'evidence': ev,
             'tests': [{'id': g, 'required': True, 'status': 'passed', 'evidence_ref': 'test/1'} for g in gates],
             'acceptance': [{'id': f'ac{i}', 'required': True, 'status': 'passed', 'evidence_ref': 'test/1'} for i, _ in enumerate(mission['acceptance_criteria'], 1)],
@@ -89,15 +91,15 @@ def run(workdir=None, tamper_checkpoint=False, drop_gate=False, context=None, re
         jarvis.emit(home, 'agent.state', 'e2e', {'agent_id': 'stand-in', 'state': 'complete'}, now=TS)
         stage('delegation', True, 'deterministic stand-in executor (simulated)')
         chain = home / 'chain.jsonl'
-        resilience.append_checkpoint(chain, mission['mission_id'], work, ['out.txt'], 'after write', git_head='abcdef012345', now=NOW)
+        checkpoint = resilience.append_checkpoint(chain, mission['mission_id'], work, ['out.txt'], 'after write', git_head='abcdef012345', now=NOW)
         jarvis.emit(home, 'checkpoint.recorded', 'e2e', {'seq': 1}, now=TS)
         stage('checkpoint', not resilience.verify_chain(resilience.load_chain(chain), work))
         if tamper_checkpoint: (work / 'out.txt').write_text('tampered\n')  # simulated corruption in a disposable dir
         broken = resilience.verify_chain(resilience.load_chain(chain), work)
-        if broken: (work / 'out.txt').write_text('synthetic\n')  # restore from the verified checkpoint content
+        restored = resilience.restore_checkpoint(resilience.load_chain(chain), work, checkpoint['entry_sha256']) if broken else []
         healed = resilience.verify_chain(resilience.load_chain(chain), work)
-        if not stage('recovery', not healed, {'detected': broken, 'recovered': bool(broken) and not healed}): return stop('recovery failed')
-        ex = execution_for(mission, 'abcdef012345', ok=not drop_gate); errs = validate('execution', ex)
+        if not stage('recovery', not healed and (not tamper_checkpoint or restored == ['out.txt']), {'detected': broken, 'restored': restored, 'recovered': bool(broken) and not healed}): return stop('recovery failed')
+        ex = execution_for(mission, 'abcdef012345', ok=not drop_gate); errs = validate_execution_for_mission(mission, ex)
         if not stage('validation', not errs, errs): return stop('validation failed')
         ledger = home / 'ledger.jsonl'
         efficiency.ledger_append(ledger, {'task_id': iid, 'agent_id': 'stand-in', 'provider': 'copilot', 'model': 'claude-haiku-5.5', 'reasoning': 'low',

@@ -90,5 +90,8 @@
   ],
   "blockers": [],
   "state": "handoff",
-  "next_step": "Coordinator verifies, then validating"
+  "next_step": "Coordinator verifies, then validating",
+  "required_gates": [
+    "unit"
+  ]
 }

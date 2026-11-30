@@ -20,5 +20,5 @@ Files: `checkpoint0.json`, `checkpoint1-partial.json`, `handoff-result.json`, `t
 - **Orphaned roles:** `traycer agent role` has `claim`, `list` (live agents only) and `relinquish --claim-id` for the holder. No force-release, reassign or orphan-recovery option was found in the 1.5.4 help. No mechanism was implemented. If an owner is unavailable, record the situation, continue under a differently named role and treat the old claim as stale.
 - **Byte-for-byte preservation of the partial work was not proven.** No copy of the partial file was kept; the successor's report and the final diff show no rewrite, but equality of the partial text is not demonstrated.
 - `stop` and `--cascade` were not exercised.
-- Tokens, cost and quota are `null`. Latency is wall-clock only (about one minute per turn). The operator-reported 319/1500 AIC remains a manual observation.
+- Tokens, cost and quota are `null`. Latency is wall-clock only (about one minute per turn). Provider token and quota use were not measured and are not included in this evidence.
 - Antigravity was not used; no additional cost.

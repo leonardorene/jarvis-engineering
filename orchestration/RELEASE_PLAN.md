@@ -19,7 +19,7 @@ The branches are stacked: `codex/jarvis-v0.2.1-installer` targets `main`; `codex
 
 ## Recovery evidence (manual coordinator fallback)
 
-After the Codex rate-limit interruption, the coordinator recovered from branch state: 7 modified and 3 untracked files were preserved (nothing discarded or restarted), the 12 existing contract tests passed, and the interrupted work was completed with `contracts/cost-policy.json` plus a deterministic test. Difficulty: no handoff record existed, so state was inferred from git; the Knowledge Log and Linear SPT-94 (PR #104, merge 80c6bc1b, Done) are external and were not re-verified here. No rework of Codex output was needed. Capability status: *demonstrated* — offline contracts and tests; *reported* — SPT-94 delegation, review and PR #104 integration; *simulated* — fallback fixtures; *unproven* — native return and live fallback drills. No cost, token or quota figures were measured.
+After a provider interruption, the coordinator recovered from preserved branch state: 7 modified and 3 untracked files remained, existing contract tests passed, and the interrupted contract work was completed. No handoff record existed, so state was inferred from Git. Owner-reported external project and PR activity was not reverified here and is excluded from distributable evidence. No cost, token or quota figures were measured.
 
 Follow-up: the cost record validator and negative tests were added after `002494f`, and the recovery was written to the Jarvis Orchestrator Knowledge Log through the canonical Memory CLI after scope and duplicate checks.
 
@@ -27,7 +27,7 @@ Hardening follow-up: coordinator transfer with observed authorization, fallback 
 
 ## Return drill evidence (2026-11-29)
 
-Demonstrated: native `send --expect-reply` resumed the coordinator without a human prompt in 2/2 drills; a cwd-bound executor completed a synthetic fix that the coordinator independently verified (diff, sha256, unittest, `validate.py execution` and `handoff`). Not demonstrated: fallback between providers, Codex/Claude executors, token/cost/latency measurement, role claim/release, and why run 1 failed. Quota (319/1500 AIC) is operator-reported only. The drills ran outside Sinali work and changed no global configuration.
+Demonstrated: native `send --expect-reply` resumed the coordinator without a human prompt in 2/2 drills; a cwd-bound executor completed a synthetic fix that the coordinator independently verified (diff, sha256, unittest, `validate.py execution` and `handoff`). Not demonstrated: fallback between providers, Codex/Claude executors, token/cost/latency measurement, role claim/release, and why run 1 failed. Provider token and quota use were not measured; no account usage observation is distributed. The drills ran outside Sinali work and changed no global configuration.
 
 ## Ownership transfer evidence (2026-11-29)
 

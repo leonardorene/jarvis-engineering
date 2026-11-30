@@ -67,5 +67,8 @@
   ],
   "blockers": [],
   "state": "implementing",
-  "next_step": "Successor implements mul only; ops.py add/sub preserved (sha256 a98edcc6\u2026)"
+  "next_step": "Successor implements mul only; ops.py add/sub preserved (sha256 a98edcc6\u2026)",
+  "required_gates": [
+    "unit"
+  ]
 }

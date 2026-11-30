@@ -32,14 +32,8 @@ CLI: `python3 orchestration/jarvis_intel.py snapshot --linear export.json [--prs
 ## Validation
 Sanitized `SNL-n` fixtures in `intel/fixtures/` (Sinali-like scenario with a cycle, hypothesis, scope conflict, orphan PR). Tests: `tests/test_intel_*.py` (positive and negative). Run `python3 -m unittest discover -s orchestration/tests`.
 
-## Real-backlog demo (read-only)
-Sinali Linear team `SPT` was read through the agent-side Linear MCP (31 active issues with full descriptions and relations + 4 completed dependencies) and four Sinali GitHub repos were read with `gh pr list` (Core, Payment, Support, Frontend; `--gh-limit 500`, none truncated). Exports are kept locally and **not committed** (titles/content are private). No authorization, workspace or claims context was supplied, so nothing is eligible. Aggregate result:
-
-- readiness: ready=0, in_progress=14, needs_refinement=17 (all `no_scope`: specs declare no Scope/Repos), closed=4
-- graph: no cycles, no scope conflicts; 46 unconfirmed dependency hypotheses (text mentions, never blocking)
-- reconciliation: merged_pr_issue_open=37, pr_unknown_issue=64, pending_tests=18, started_without_trace=4
-- execution records: none found locally; the source was recorded as queried-and-empty, so absence is reported as `absent_after_query`
-- Not-ready results are conservative: authorization and workspace were not invented. No external state was changed and no implementation started.
+## Private read-only demonstration
+A historical read-only demonstration used a real backlog export. Its source data, titles, identifiers, and aggregates are excluded from this repository. The current distributed fixtures use synthetic identifiers and contain no real backlog snapshot. This repository does not authorize or report any Sinali execution.
 
 ## Blockers and observations
 - **No live Linear adapter**: Linear access exists only through agent-side MCP; Python code holds no credential, so input is an exported JSON. A live adapter needs a credential and explicit authorization.

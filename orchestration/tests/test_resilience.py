@@ -1,6 +1,7 @@
 import copy
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,6 +21,7 @@ def git(cwd, *a):
 class ChainTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp()); self.f = self.tmp / 'a.txt'; self.f.write_text('1')
+        self.addCleanup(shutil.rmtree, self.tmp)
         self.chain = self.tmp / 'chain.jsonl'
 
     def test_incremental_chain_detects_tampering_and_file_drift(self):
@@ -33,6 +35,39 @@ class ChainTests(unittest.TestCase):
         entries[0]['note'] = 'edited'
         self.assertTrue(any('digest mismatch' in e or 'broken link' in e for e in verify_chain(entries)))
         with self.assertRaises(ValueError): append_checkpoint(self.chain, 'OTHER', self.tmp, ['a.txt'], 'x')
+
+    def test_restore_uses_anchored_checkpoint_content(self):
+        from resilience import restore_checkpoint
+        self.f.write_text('checkpoint bytes\n')
+        entry = append_checkpoint(self.chain, 'RESTORE-1', self.tmp, ['a.txt'], 'known good', 'abc')
+        self.f.write_text('corrupt\n')
+        self.assertEqual(restore_checkpoint(load_chain(self.chain), self.tmp, entry['entry_sha256']), ['a.txt'])
+        self.assertEqual(self.f.read_text(), 'checkpoint bytes\n')
+        with self.assertRaisesRegex(ValueError, 'anchor mismatch'):
+            restore_checkpoint(load_chain(self.chain), self.tmp, '0' * 64)
+
+    def test_capture_rejects_escape_and_cli_redacts_private_bytes(self):
+        outside = self.tmp.parent / (self.tmp.name + '-outside-checkpoint.txt'); outside.write_text('private bytes')
+        self.addCleanup(outside.unlink)
+        for rel in (f'../{outside.name}', str(outside)):
+            with self.assertRaisesRegex(ValueError, 'unsafe checkpoint path'):
+                append_checkpoint(self.chain, 'SAFE-1', self.tmp, [rel], 'unsafe')
+        self.assertFalse(self.chain.exists())
+        self.f.write_text('private bytes')
+        result = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'resilience.py'), 'append', str(self.chain), '--task', 'SAFE-1', '--root', str(self.tmp), 'a.txt'], capture_output=True, text=True, check=True)
+        self.assertNotIn('private bytes', result.stdout)
+        self.assertNotIn('contents', result.stdout)
+        self.assertEqual(self.chain.stat().st_mode & 0o777, 0o600)
+
+    def test_restore_ignores_preexisting_fixed_temp_symlink(self):
+        from resilience import restore_checkpoint
+        entry = append_checkpoint(self.chain, 'SAFE-2', self.tmp, ['a.txt'], 'known good')
+        outside = self.tmp.parent / (self.tmp.name + '-outside-restore.txt'); outside.write_text('keep')
+        self.addCleanup(outside.unlink)
+        (self.tmp / 'a.txt.restore-tmp').symlink_to(outside)
+        self.f.write_text('corrupt')
+        restore_checkpoint(load_chain(self.chain), self.tmp, entry['entry_sha256'])
+        self.assertEqual(outside.read_text(), 'keep')
 
 
 class OwnershipTests(unittest.TestCase):

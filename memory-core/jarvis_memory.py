@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -49,20 +50,33 @@ STOP_WORDS = {
 
 
 def project_docs_dir(cwd: Path, vault: Path = DEFAULT_VAULT) -> tuple[str | None, Path | None]:
-    """Find a matching Obsidian project by walking workspace ancestors."""
+    """Find a matching project by workspace ancestry or a linked Git worktree's source checkout."""
     root = vault / "Projects"
     if not root.is_dir():
         return None, None
     folders = [p for p in root.iterdir() if p.is_dir()]
     ancestors = [cwd.resolve(), *cwd.resolve().parents]
     aliases = {"sinali-core--service": "Sinali", "sinali-payment--service": "Sinali",
-               "sinali-support--service": "Sinali", "sinali": "Sinali"}
+               "sinali-support--service": "Sinali", "sinali": "Sinali",
+               "jarvis-engineering": "Jarvis Orchestrator", "jarvis-orchestrator": "Jarvis Orchestrator"}
+    def match(name: str):
+        resolved = aliases.get(name.casefold(), name)
+        norm = re.sub(r"[^a-z0-9]", "", resolved.casefold())
+        return next((folder for folder in folders if re.sub(r"[^a-z0-9]", "", folder.name.casefold()) == norm), None)
     for ancestor in ancestors:
-        name = aliases.get(ancestor.name.casefold(), ancestor.name)
-        norm = re.sub(r"[^a-z0-9]", "", name.casefold())
-        for folder in folders:
-            if re.sub(r"[^a-z0-9]", "", folder.name.casefold()) == norm:
-                return folder.name, folder
+        folder = match(ancestor.name)
+        if folder:
+            return folder.name, folder
+    try:
+        common = subprocess.run(["git", "-C", str(cwd), "rev-parse", "--git-common-dir"], capture_output=True, text=True, timeout=2, check=True).stdout.strip()
+        common_dir = Path(common)
+        if not common_dir.is_absolute(): common_dir = (cwd / common_dir).resolve()
+        if common_dir.name == '.git':
+            for ancestor in (common_dir.parent, *common_dir.parent.parents):
+                folder = match(ancestor.name)
+                if folder: return folder.name, folder
+    except (OSError, subprocess.SubprocessError):
+        pass
     return None, None
 
 

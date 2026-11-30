@@ -39,4 +39,4 @@ traycer agent create --surface gui --harness copilot --model claude-haiku-5.5 \
 
 ## Not measured (`null`)
 
-Tokens, cost, quota consumption, and latency beyond roughly one minute from send to reply. The operator reported 319/1500 AIC used as a manual observation; it is neither telemetry nor an availability check. Copilot rate limits return `unsupported_provider`, so route admission stays `defer` by policy; each run proceeded on explicit owner authorization.
+Tokens, cost, quota consumption, and latency beyond roughly one minute from send to reply. Provider token and quota use were not measured. The fixture records quota as unknown; each run proceeded only with explicit owner authorization.

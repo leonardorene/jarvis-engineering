@@ -29,6 +29,7 @@ class JarvisMemoryTests(unittest.TestCase):
         self.vault = Path(self.temp.name) / "vault"
         (self.vault / "Jarvis").mkdir(parents=True)
         (self.vault / "Projects" / "Sinali").mkdir(parents=True)
+        (self.vault / "Projects" / "Jarvis Orchestrator").mkdir(parents=True)
         (self.vault / "Jarvis" / "AGENTS.md").write_text("canonical rules", encoding="utf-8")
         (self.vault / "Jarvis" / "Active Context.md").write_text("identity shared", encoding="utf-8")
         (self.vault / "Projects" / "Sinali" / "Active Context.md").write_text("qa context active", encoding="utf-8")
@@ -46,6 +47,28 @@ class JarvisMemoryTests(unittest.TestCase):
         self.assertIn("identity shared", result)
         self.assertIn("qa context active", result)
         self.assertLessEqual(jm.estimate_tokens(result), 610)
+
+    def test_git_worktree_maps_source_checkout_for_cross_provider_bootstrap(self):
+        temp = Path(self.temp.name); repo = temp / "jarvis-engineering"; repo.mkdir()
+        subprocess.run(["git", "init", "-q", str(repo)], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.email", "fixture@example.invalid"], check=True)
+        subprocess.run(["git", "-C", str(repo), "config", "user.name", "Fixture"], check=True)
+        (repo / "README.md").write_text("fixture")
+        subprocess.run(["git", "-C", str(repo), "add", "README.md"], check=True)
+        subprocess.run(["git", "-C", str(repo), "commit", "-qm", "fixture"], check=True)
+        subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "https://github.com/example/jarvis-engineering.git"], check=True)
+        wt = temp / "traycer" / "random-worktree"; wt.parent.mkdir()
+        subprocess.run(["git", "-C", str(repo), "worktree", "add", "-qb", "fixture-worktree", str(wt)], check=True)
+        for provider in ("codex", "claude", "copilot", "traycer"):
+            project, folder = jm.project_docs_dir(wt, self.vault)
+            self.assertEqual((project, folder.name), ("Jarvis Orchestrator", "Jarvis Orchestrator"))
+            self.assertIn("Project: Jarvis Orchestrator", jm.bootstrap(wt, budget=1000, vault=self.vault, provider=provider))
+
+    def test_homonymous_untrusted_origin_does_not_select_private_project(self):
+        repo = Path(self.temp.name) / 'unrelated'; repo.mkdir()
+        subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        subprocess.run(['git', '-C', str(repo), 'remote', 'add', 'origin', 'https://example.invalid/other/jarvis-engineering.git'], check=True)
+        self.assertEqual(jm.project_docs_dir(repo, self.vault), (None, None))
 
     def test_automatic_memory_contract_is_opt_in_and_compact(self):
         cwd = Path("/repo/Sinali")

@@ -14,4 +14,4 @@ def snapshot():
 
 
 def context(): return adapters.load_json(FIX / 'context.json')
-def registry(): return adapters.load_json(Path(__file__).resolve().parents[1] / 'examples' / 'providers-2026-11-29.json')
+def registry(): return adapters.load_json(Path(__file__).resolve().parents[1] / 'examples' / 'providers-fixture.json')

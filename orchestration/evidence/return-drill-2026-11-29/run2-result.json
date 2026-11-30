@@ -58,5 +58,8 @@
   ],
   "blockers": [],
   "state": "validating",
-  "next_step": "Coordinator records completion"
+  "next_step": "Coordinator records completion",
+  "required_gates": [
+    "unit"
+  ]
 }

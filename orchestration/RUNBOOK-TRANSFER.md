@@ -21,7 +21,7 @@ Status: the same-provider variant (Copilot to Copilot, simulated reason) passed 
 6. **Claim role** for the new executor; list to verify.
 7. **Deliver handoff**: `traycer agent send --expect-reply --to <new>` with the checkpoint path and pinned contract paths, not transcripts. Record the `responseId`.
 8. **Record transfer**: `fallback` record (`previous_agent_stopped`, `previous_agent_status_ref`, `previous_role_released`, `previous_release_ref`, `checkpoint_ref`, `handoff_ref`, `new_owner_claim_verified`, `new_claim_ref`, `attempt`). Append the status/release/claim refs to the new `execution` evidence.
-9. **Validate**: `validate.py handoff prev.json cur.json --transfer fallback.json`. A missing status, release, claim or artifact reference leaves the transfer **BLOCKED**.
+9. **Validate**: `validate.py handoff prev.json cur.json --transfer fallback.json --mission canonical-mission.json` when the new record is complete. A missing status, release, claim or artifact reference leaves the transfer **BLOCKED**.
 10. **Coordinator change** (not executor): `--coordinator-transfer grant.json` with an observed authorization reference.
 
 ## Observed in the same-provider drill
