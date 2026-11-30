@@ -1,0 +1,11 @@
+{
+  "version": "1.0",
+  "profiles": {
+    "contract_only": ["contract"],
+    "service_logic": ["unit"],
+    "integration": ["unit", "integration"],
+    "user_journey": ["unit", "integration", "e2e"],
+    "cross_service": ["unit", "core_e2e", "client_e2e"],
+    "high_risk": ["unit", "integration", "e2e", "independent_review"]
+  }
+}

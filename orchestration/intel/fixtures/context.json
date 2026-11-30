@@ -1,0 +1,32 @@
+{
+ "authorizations": {
+  "SNL-2": true,
+  "SNL-3": true,
+  "SNL-4": true,
+  "SNL-5": true,
+  "SNL-8": true,
+  "SNL-9": true,
+  "SNL-10": true
+ },
+ "workspaces": {
+  "core": {
+   "available": true
+  },
+  "flutter": {
+   "available": true
+  },
+  "docs": {
+   "available": true
+  }
+ },
+ "claims": [],
+ "available_gates": [
+  "contract",
+  "unit",
+  "integration",
+  "e2e",
+  "core_e2e",
+  "client_e2e",
+  "independent_review"
+ ]
+}

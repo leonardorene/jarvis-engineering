@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/jarvis/fallback/v1",
+  "title": "Jarvis fallback transfer v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "task_id", "reason", "attempt", "max_attempts", "previous_agent_id", "previous_agent_stopped", "previous_agent_status_ref", "previous_role_released", "previous_release_ref", "checkpoint_ref", "handoff_ref", "evidence_refs", "new_executor", "new_owner_claim_verified", "new_claim_ref", "state"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "task_id": {"type": "string", "minLength": 1},
+    "reason": {"enum": ["unavailable", "usage_limit", "execution_failure", "quality_failure"]},
+    "attempt": {"type": "integer", "minimum": 1, "maximum": 3}, "max_attempts": {"type": "integer", "minimum": 1, "maximum": 3},
+    "previous_agent_id": {"type": "string", "minLength": 1},
+    "previous_agent_stopped": {"type": "boolean"},
+    "previous_agent_status_ref": {"type": "string", "minLength": 1},
+    "previous_role_released": {"type": "boolean"},
+    "previous_release_ref": {"type": "string", "minLength": 1},
+    "checkpoint_ref": {"type": "string", "minLength": 1},
+    "handoff_ref": {"type": "string", "minLength": 1},
+    "evidence_refs": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "new_executor": {"type": "object", "additionalProperties": false, "required": ["agent_id", "provider", "model", "reasoning"], "properties": {"agent_id": {"type": "string", "minLength": 1}, "provider": {"type": "string", "minLength": 1}, "model": {"type": "string", "minLength": 1}, "reasoning": {"type": ["string", "null"]}}},
+    "new_owner_claim_verified": {"type": "boolean"},
+    "new_claim_ref": {"type": "string", "minLength": 1},
+    "state": {"enum": ["prepared", "transferred", "blocked"]}
+  }
+}

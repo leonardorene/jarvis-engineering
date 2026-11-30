@@ -1,0 +1,59 @@
+{
+  "contract_version": "1.0",
+  "task": {
+    "id": "DRILL-XFER-1",
+    "objective": "Implement add, sub, mul in xfer/ops.py (same-provider ownership transfer drill)",
+    "source_ref": "xfer/test_ops.py"
+  },
+  "executor": {
+    "provider": "copilot",
+    "model": "claude-haiku-5.5",
+    "reasoning": "low",
+    "agent_id": "original-executor"
+  },
+  "ownership": {
+    "coordinator_id": "coordinator-agent",
+    "executor_id": "original-executor",
+    "reviewer_id": "coordinator-agent"
+  },
+  "review": {
+    "required": false,
+    "status": "pending",
+    "evidence_ref": null
+  },
+  "quality_profile": "service_logic",
+  "worktree": {
+    "path": "/tmp/jarvis-drill/xfer",
+    "branch": "master",
+    "head": "57b14d2f1b90"
+  },
+  "artifacts": [
+    {
+      "kind": "checkpoint",
+      "ref": "git:57b14d2f1b90"
+    }
+  ],
+  "evidence": [],
+  "tests": [
+    {
+      "id": "unit",
+      "required": true,
+      "status": "pending",
+      "evidence_ref": null
+    }
+  ],
+  "acceptance": [
+    {
+      "id": "all-ops",
+      "required": true,
+      "status": "pending",
+      "evidence_ref": null
+    }
+  ],
+  "blockers": [],
+  "state": "implementing",
+  "next_step": "Executor implements add and sub, replies; successor implements mul",
+  "required_gates": [
+    "unit"
+  ]
+}

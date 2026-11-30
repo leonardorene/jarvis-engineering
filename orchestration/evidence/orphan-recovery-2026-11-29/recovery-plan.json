@@ -1,0 +1,11 @@
+{
+ "decision": "proceed_isolated",
+ "previous_role_released": false,
+ "transfer_contract_valid": false,
+ "worktree_isolated": true,
+ "write_permission_isolated": true,
+ "reasons": [
+  "holder unavailable and still holds its role: standard transfer cannot be validated",
+  "isolated worktree and previous owner tree write-protected for this user; reconcile old owner output only after review"
+ ]
+}

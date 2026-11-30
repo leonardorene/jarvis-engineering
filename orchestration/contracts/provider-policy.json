@@ -1,0 +1,19 @@
+{
+  "version": "1.0",
+  "reserve_percent": 20,
+  "origins": {
+    "telemetry_fresh": "automatic Traycer reading whose valid_until is still in the future",
+    "telemetry_cached": "automatic reading that is stale or marked cached; never sufficient for automatic routing",
+    "operator_observed": "manual observation supplied by the operator; not telemetry, usable only with per-task operator authorization",
+    "unknown": "no source; never inferred"
+  },
+  "modes": {
+    "normal": "two or more providers eligible on fresh telemetry",
+    "degraded": "exactly one provider eligible on fresh telemetry; no fallback headroom",
+    "conservation": "none eligible on fresh telemetry, but one or more usable on operator observation; admit only with per-task operator authorization",
+    "suspended": "operator suspension, or no provider usable by any origin"
+  },
+  "never_auto": "providers with routing.auto_enabled false are never selected, whatever their telemetry",
+  "complexity_to_tier": {"low": "low", "medium": "medium", "high": "high"},
+  "tie_order": ["lowest_sufficient_tier", "provider_name", "model_name"]
+}

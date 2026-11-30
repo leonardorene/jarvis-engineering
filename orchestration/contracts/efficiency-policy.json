@@ -1,0 +1,14 @@
+{
+  "version": "1.0",
+  "task_budget_tokens": {
+    "low": 20000,
+    "medium": 60000,
+    "high": 150000
+  },
+  "context_excess_tokens": 120000,
+  "max_rework_cycles": 2,
+  "max_human_interventions": 1,
+  "min_samples_for_comparison": 3,
+  "min_samples_for_projection": 3,
+  "note": "task_budget_tokens are planning ceilings chosen by policy, not measured costs or provider quotas; no prices are stored; the operational reserve lives only in provider-policy.json"
+}

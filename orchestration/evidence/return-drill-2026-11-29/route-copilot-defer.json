@@ -1,0 +1,11 @@
+{
+  "contract_version": "1.0",
+  "task_id": "JARVIS-V030-READINESS",
+  "candidate": {"provider": "copilot", "model": "claude-sonnet-5.5", "reasoning": "medium"},
+  "capabilities_supported": true,
+  "workspace_authorized": true,
+  "availability": {"state": "usable", "source": "traycer_fresh", "source_ref": "traycer_list_provider_profiles:copilot:authenticated", "checked_at": "2026-11-29T18:37:50Z", "valid_until": "2026-11-29T18:42:50Z"},
+  "quota": {"state": "unknown", "source": "unavailable", "source_ref": "traycer_get_provider_profile_rate_limits:copilot:unsupported_provider", "checked_at": "2026-11-29T18:37:50Z", "valid_until": null},
+  "decision": "defer",
+  "rationale": "Copilot quota is not observable (unsupported_provider); policy requires defer on unknown quota. Existing agent may continue only with owner authorization."
+}

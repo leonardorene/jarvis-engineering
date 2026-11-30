@@ -1,0 +1,314 @@
+{
+ "issues": [
+  {
+   "id": "SNL-1",
+   "title": "Provision isolated E2E target",
+   "priority": {
+    "value": 1,
+    "name": ""
+   },
+   "status": "Done",
+   "statusType": "completed",
+   "labels": [
+    "Infrastructure"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-1",
+   "description": "## Goal\nIsolated target.",
+   "relations": {
+    "blocks": [
+     {
+      "id": "SNL-3"
+     }
+    ],
+    "blockedBy": [],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-2",
+   "title": "Run blocked Flutter scenarios on isolated targets",
+   "priority": {
+    "value": 2,
+    "name": ""
+   },
+   "status": "In Progress",
+   "statusType": "started",
+   "labels": [
+    "Frontend"
+   ],
+   "assignee": "dev-a",
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-2",
+   "description": "## Goal\nRun scenarios.\n\n## Acceptance criteria\n- Each scenario reports pass or blocked\n",
+   "relations": {
+    "blocks": [],
+    "blockedBy": [],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-3",
+   "title": "Booking reschedule API contract",
+   "priority": {
+    "value": 2,
+    "name": ""
+   },
+   "status": "Todo",
+   "statusType": "unstarted",
+   "labels": [
+    "Backend",
+    "repo:core"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-3",
+   "description": "## Goal\nDefine the reschedule contract. [Specification](https://tracker.example.invalid/document/spec-snl-3)\n\n## Scope\n- `backend/core/booking`\n\n## Acceptance criteria\n- Reschedule API returns 409 for stale slots\n- Contract documented\n",
+   "relations": {
+    "blocks": [
+     {
+      "id": "SNL-4"
+     }
+    ],
+    "blockedBy": [
+     {
+      "id": "SNL-1"
+     }
+    ],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-4",
+   "title": "Refund credits on tutor cancellation",
+   "priority": {
+    "value": 2,
+    "name": ""
+   },
+   "status": "Todo",
+   "statusType": "unstarted",
+   "labels": [
+    "Backend",
+    "repo:core"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-4",
+   "description": "## Scope\n- `backend/core/payments`\n\nDado um tutor que cancela\nQuando a aula tem credits reservados\nEntão os credits retornam ao aluno\n",
+   "relations": {
+    "blocks": [],
+    "blockedBy": [
+     {
+      "id": "SNL-3"
+     }
+    ],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-5",
+   "title": "Improve tutor onboarding",
+   "priority": {
+    "value": 3,
+    "name": ""
+   },
+   "status": "Backlog",
+   "statusType": "backlog",
+   "labels": [
+    "Product"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-5",
+   "description": "Make it nicer.",
+   "relations": {
+    "blocks": [],
+    "blockedBy": [],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-6",
+   "title": "Cycle A",
+   "priority": {
+    "value": 3,
+    "name": ""
+   },
+   "status": "Todo",
+   "statusType": "unstarted",
+   "labels": [
+    "repo:docs"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-6",
+   "description": "## Scope\n- `docs/cycle-6`\n\n## Acceptance criteria\n- 6 works\n",
+   "relations": {
+    "blocks": [],
+    "blockedBy": [
+     {
+      "id": "SNL-7"
+     }
+    ],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-7",
+   "title": "Cycle B",
+   "priority": {
+    "value": 3,
+    "name": ""
+   },
+   "status": "Todo",
+   "statusType": "unstarted",
+   "labels": [
+    "repo:docs"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-7",
+   "description": "## Scope\n- `docs/cycle-7`\n\n## Acceptance criteria\n- 7 works\n",
+   "relations": {
+    "blocks": [],
+    "blockedBy": [
+     {
+      "id": "SNL-6"
+     }
+    ],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-8",
+   "title": "Reschedule UI states for students",
+   "priority": {
+    "value": 3,
+    "name": ""
+   },
+   "status": "Todo",
+   "statusType": "unstarted",
+   "labels": [
+    "Frontend",
+    "repo:flutter"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-8",
+   "description": "## Scope\n- `backend/core/booking/reschedule`\n- `presentation/app/booking`\n\n## Acceptance criteria\n- Student sees the stale slot message\n",
+   "relations": {
+    "blocks": [],
+    "blockedBy": [],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-9",
+   "title": "Notification copy review",
+   "priority": {
+    "value": 3,
+    "name": ""
+   },
+   "status": "Todo",
+   "statusType": "unstarted",
+   "labels": [
+    "Product",
+    "repo:docs"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-9",
+   "description": "## Scope\n- `docs/copy`\n\n## Acceptance criteria\n- Copy approved\n"
+  },
+  {
+   "id": "SNL-10",
+   "title": "Document QA runbook",
+   "priority": {
+    "value": 4,
+    "name": ""
+   },
+   "status": "Todo",
+   "statusType": "unstarted",
+   "labels": [
+    "Docs",
+    "repo:docs"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-10",
+   "description": "## Goal\nDocument the runbook. Related background in SNL-3.\n\n## Scope\n- `docs/runbook`\n\n## Acceptance criteria\n- Runbook documents the QA deploy steps\n",
+   "relations": {
+    "blocks": [],
+    "blockedBy": [],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-11",
+   "title": "Verify locale and BRL formatting",
+   "priority": {
+    "value": 2,
+    "name": ""
+   },
+   "status": "Done",
+   "statusType": "completed",
+   "labels": [
+    "Frontend"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-11",
+   "description": "## Goal\nVerify.",
+   "relations": {
+    "blocks": [],
+    "blockedBy": [],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-12",
+   "title": "Wallet balance screen",
+   "priority": {
+    "value": 2,
+    "name": ""
+   },
+   "status": "Done",
+   "statusType": "completed",
+   "labels": [
+    "Frontend"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-12",
+   "description": "## Goal\nBalance.",
+   "relations": {
+    "blocks": [],
+    "blockedBy": [],
+    "relatedTo": []
+   }
+  },
+  {
+   "id": "SNL-13",
+   "title": "Attendance export",
+   "priority": {
+    "value": 3,
+    "name": ""
+   },
+   "status": "Done",
+   "statusType": "completed",
+   "labels": [
+    "Backend"
+   ],
+   "assignee": null,
+   "parentId": null,
+   "url": "https://tracker.example.invalid/issue/SNL-13",
+   "description": "## Goal\nExport.",
+   "relations": {
+    "blocks": [],
+    "blockedBy": [],
+    "relatedTo": []
+   }
+  }
+ ]
+}

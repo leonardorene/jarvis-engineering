@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/jarvis/metrics/v1",
+  "title": "Jarvis execution metrics v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "task_id", "provider", "model", "reasoning", "started_at", "ended_at", "elapsed_seconds", "tokens_input", "tokens_output", "delegations", "human_interventions", "review_cycles", "rework_cycles", "tests", "acceptance", "outcome", "artifacts", "measurements"],
+  "properties": {
+    "contract_version": {"const": "1.0"}, "task_id": {"type": "string", "minLength": 1},
+    "provider": {"type": "string", "minLength": 1}, "model": {"type": "string", "minLength": 1}, "reasoning": {"type": ["string", "null"]},
+    "started_at": {"type": ["string", "null"], "format": "date-time"}, "ended_at": {"type": ["string", "null"], "format": "date-time"},
+    "elapsed_seconds": {"type": ["number", "null"], "minimum": 0}, "tokens_input": {"type": ["integer", "null"], "minimum": 0}, "tokens_output": {"type": ["integer", "null"], "minimum": 0},
+    "delegations": {"type": ["integer", "null"], "minimum": 0}, "human_interventions": {"type": ["integer", "null"], "minimum": 0}, "review_cycles": {"type": ["integer", "null"], "minimum": 0}, "rework_cycles": {"type": ["integer", "null"], "minimum": 0},
+    "tests": {"$ref": "#/$defs/counts"},
+    "acceptance": {"$ref": "#/$defs/counts"},
+    "outcome": {"enum": ["complete", "blocked", "failed", "cancelled", "in_progress"]},
+    "artifacts": {"type": "array", "items": {"type": "string", "minLength": 1}},
+    "measurements": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["field", "source_ref", "status"], "properties": {"field": {"type": "string", "minLength": 1}, "source_ref": {"type": "string", "minLength": 1}, "status": {"enum": ["observed", "reported"]}}}}
+  },
+  "$defs": {
+    "counts": {"type": "object", "additionalProperties": false, "required": ["passed", "failed", "blocked", "pending", "waived", "not_applicable"], "properties": {"passed": {"type": ["integer", "null"], "minimum": 0}, "failed": {"type": ["integer", "null"], "minimum": 0}, "blocked": {"type": ["integer", "null"], "minimum": 0}, "pending": {"type": ["integer", "null"], "minimum": 0}, "waived": {"type": ["integer", "null"], "minimum": 0}, "not_applicable": {"type": ["integer", "null"], "minimum": 0}}}
+  }
+}

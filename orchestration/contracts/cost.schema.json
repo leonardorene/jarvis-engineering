@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://example.invalid/jarvis/cost/v1",
+  "title": "Jarvis cost compliance record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["contract_version", "task_id", "provider", "provider_state", "additional_cost_brl", "authorization_ref", "attempts", "rework_cycles", "context", "outcome", "evidence_refs"],
+  "properties": {
+    "contract_version": {"const": "1.0"},
+    "task_id": {"type": "string", "minLength": 1},
+    "provider": {"type": "string", "minLength": 1},
+    "provider_state": {"enum": ["usable", "unavailable", "unknown"]},
+    "additional_cost_brl": {"type": ["number", "null"], "minimum": 0},
+    "authorization_ref": {"type": ["string", "null"]},
+    "attempts": {"type": "integer", "minimum": 0},
+    "rework_cycles": {"type": "integer", "minimum": 0},
+    "context": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["responsibility", "budget_tokens", "used_tokens", "source_ref"], "properties": {
+      "responsibility": {"type": "string", "minLength": 1},
+      "budget_tokens": {"type": "integer", "minimum": 1},
+      "used_tokens": {"type": ["integer", "null"], "minimum": 0},
+      "source_ref": {"type": ["string", "null"]}}}},
+    "outcome": {"enum": ["complete", "in_progress", "blocked", "failed"]},
+    "evidence_refs": {"type": "array", "items": {"type": "string", "minLength": 1}}
+  }
+}

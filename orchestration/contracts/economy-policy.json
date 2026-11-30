@@ -1,0 +1,10 @@
+{
+  "version": "1.0",
+  "memory_cli": "python3 \"$HOME/.agents/jarvis-memory/jarvis_memory.py\"",
+  "bootstrap_budget_tokens": {"low": 500, "medium": 1000, "high": 2000},
+  "progressive_search_budgets_tokens": [500, 1500, 4000],
+  "progression_rule": "run the next search stage only after the previous stage failed to answer a named question; stop at the first sufficient stage",
+  "min_budget_tokens": 500,
+  "accepted_delivery": "execution state complete and metrics validated against the execution record",
+  "unmeasured": "null, never estimated"
+}
