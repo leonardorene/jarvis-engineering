@@ -11,10 +11,6 @@ STATE_TYPES = ('triage', 'backlog', 'unstarted', 'started', 'completed', 'cancel
 CI_STATES = ('success', 'failure', 'pending', 'none', 'unknown')
 ID_RE = re.compile(r'\b([A-Za-z][A-Za-z0-9]{1,9}-\d+)\b')
 ISSUE_ID_RE = re.compile(r'[A-Z][A-Z0-9]{1,9}-\d+')  # canonical (normalized, upper-case) issue id
-# Explicit implementation link: a closing keyword at the START of a body line, then one or more ids ("Closes SNL-1, SNL-2").
-# Line-anchored so prose such as "Does not fix SNL-12" or "Does not implement SNL-12" never links.
-_CLOSES_RE = re.compile(r'^[ \t>*\-+]*(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b[ \t]*:?[ \t]*((?:[A-Za-z][A-Za-z0-9]{1,9}-\d+\b[ \t]*(?:,|and)?[ \t]*)+)',
-                        re.I | re.M)
 _TAG_RE = re.compile(r'<issue\b[^>]*?label="([^"]+)"[^>]*?/?>(?:\s*</issue>)?')
 _LINK_RE = re.compile(r'\[([^\]]+)\]\(<?(https?://[^)>\s]+)>?\)')
 _HEADING_RE = re.compile(r'^\s{0,3}#{1,6}\s*(.*?)\s*#*\s*$')
@@ -133,12 +129,6 @@ def merge_commit(raw):
     return oid.lower() if isinstance(oid, str) and oid else None
 
 
-def closes_refs(body):
-    """Issue ids a PR body explicitly closes (`Closes/Fixes/Resolves <ID>` at line start). Title, branch and casual mentions are
-    discovery hints (`issue_refs`), never implementation evidence."""
-    return sorted({m.upper() for g in _CLOSES_RE.findall(body or '') for m in ID_RE.findall(g)})
-
-
 def normalize_pr(raw, repo):
     """`gh pr list --json ...` entry -> normalized pull request."""
     state = (raw.get('state') or '').lower()
@@ -147,7 +137,6 @@ def normalize_pr(raw, repo):
             'state': state if state in ('open', 'closed', 'merged') else 'unknown',
             'draft': bool(raw.get('isDraft')), 'branch': raw.get('headRefName'),
             'issue_refs': sorted({m.upper() for m in ID_RE.findall(text)}),
-            'closes': closes_refs(raw.get('body') if isinstance(raw.get('body'), str) else ''),
             'ci': ci_state(raw.get('statusCheckRollup')), 'merge_commit': merge_commit(raw),
             'source_ref': raw.get('url') or f'github:{repo}#{raw["number"]}'}
 

@@ -95,11 +95,37 @@ def _pr_shape(pr):
     if not isinstance(pr, dict): return 'pull request record is not an object'
     if not isinstance(pr.get('repo'), str) or not pr['repo']: return 'pull request without a repo'
     if not isinstance(pr.get('number'), int) or isinstance(pr.get('number'), bool) or pr['number'] <= 0: return f"PR {pr['repo']}#{pr.get('number')!r}: number is not a positive integer"
-    for k in ('issue_refs', 'closes'):
-        v = pr.get(k)
-        if v is not None and not (isinstance(v, list) and all(isinstance(x, str) and contracts.ISSUE_ID_RE.fullmatch(x) for x in v)):
-            return f"PR {pr['repo']}#{pr['number']}: {k} is not a list of canonical issue ids"
+    v = pr.get('issue_refs')
+    if v is not None and not (isinstance(v, list) and all(isinstance(x, str) and contracts.ISSUE_ID_RE.fullmatch(x) for x in v)):
+        return f"PR {pr['repo']}#{pr['number']}: issue_refs is not a list of canonical issue ids"
     return None
+
+
+LINK_KEYS = {'issue', 'repo', 'number'}
+
+
+def release_links(links, required):
+    """Validate the operator-supplied release map: [{'issue': <ID>, 'repo': <owner/name>, 'number': <PR>}], exactly those keys.
+    It is the ONLY implementation link the release gate accepts; PR free text (title, branch, body, `issue_refs`) never is.
+    The map is operator input, reviewable in the change that ships it, and NOT cryptographically authenticated.
+    Returns ({issue: [(repo, number)]}, reasons). Exhaustive and exact: every required issue needs an entry, no entry may name an
+    issue outside the release, no duplicates, no extra keys (an assertion such as `reviewed: true` is not proof and is refused)."""
+    if links is None: return {}, ['release link map not provided (explicit issue -> repo/PR map required)']
+    if not isinstance(links, list) or not links: return {}, ['release link map is not a non-empty list']
+    out, reasons, seen = {}, [], set()
+    for n, e in enumerate(links):
+        if not isinstance(e, dict) or set(e) != LINK_KEYS:
+            reasons.append(f'release link {n}: must have exactly the keys issue, repo, number'); continue
+        i, repo, num = e['issue'], e['repo'], e['number']
+        if not (isinstance(i, str) and contracts.ISSUE_ID_RE.fullmatch(i)): reasons.append(f'release link {n}: issue is not a canonical id'); continue
+        if not (isinstance(repo, str) and repo): reasons.append(f'release link {n}: repo is not a non-empty string'); continue
+        if not isinstance(num, int) or isinstance(num, bool) or num <= 0: reasons.append(f'release link {n}: number is not a positive integer'); continue
+        if (i, repo, num) in seen: reasons.append(f'release link {n}: duplicate {i} -> {repo}#{num}'); continue
+        seen.add((i, repo, num)); out.setdefault(i, []).append((repo, num))
+    wanted = set(required) if isinstance(required, (list, tuple)) else set()
+    reasons += [f'release link map names {i}, which is not a required issue' for i in sorted(set(out) - wanted)]
+    reasons += [f'{i}: no entry in the release link map' for i in sorted(wanted - set(out)) if isinstance(i, str)]
+    return out, reasons
 
 
 ASSESSMENT_KEYS = ('gates', 'profile_gates', 'spec_required_gates')
@@ -178,23 +204,23 @@ def snapshot_uniqueness(snapshot):
     return out
 
 
-def _provenance(issue, snapshot, revision, bound):
-    """Completion and merge proven from the normalized v0.5 snapshot (tracker + VCS, `intel.contracts.build_snapshot`) and a local
-    read-only git ancestry check; caller booleans are not evidence."""
+def _provenance(issue, snapshot, revision, bound, targets):
+    """Completion from the normalized v0.5 snapshot; merge from the PRs the release link map names for `issue` (`targets`), each of
+    which must exist in the snapshot by exact (repo, number), be merged, and have a commit-typed merge_commit contained in the
+    target revision (read-only git). Caller booleans and PR free text are not evidence."""
     issues = {i.get('id'): i for i in snapshot.get('issues') or [] if isinstance(i, dict)}
     si = issues.get(issue)
     if si is None: return [f'{issue}: not in snapshot, completion not verifiable']
     reasons = []
     if si.get('state_type') == 'canceled': reasons.append(f'{issue}: issue canceled, not completed')
     elif si.get('state_type') != 'completed': reasons.append(f'{issue}: snapshot state {si.get("state_type")!r} is not completed')
-    prs = snapshot.get('pull_requests') or []
-    # shape already enforced by snapshot_shape before this point
-    # only an explicit closing link counts; issue_refs (title/branch/body mentions) is discovery, not evidence
-    linked = [p for p in prs if issue.upper() in (p.get('closes') or [])]
-    merged = [p for p in linked if p.get('state') == 'merged']
-    if not merged:
-        mentioned = any(issue.upper() in (p.get('issue_refs') or []) and p.get('state') == 'merged' for p in prs)
-        return reasons + [f'{issue}: no merged pull request explicitly closes it' + (' (only mentioned)' if mentioned else '')]
+    by_key = {(p['repo'], p['number']): p for p in snapshot.get('pull_requests') or []}  # shape + uniqueness already enforced
+    merged = []
+    for repo, num in targets:
+        p = by_key.get((repo, num))
+        if p is None: reasons.append(f'{issue}: mapped PR {repo}#{num} not in snapshot')
+        elif p.get('state') != 'merged': reasons.append(f'{issue}: mapped PR {repo}#{num} is {p.get("state")!r}, not merged')
+        else: merged.append(p)
     repos = snapshot.get('repositories') or {}
     for p in merged:
         ref = f"{issue}: PR {p.get('repo')}#{p.get('number')}"
@@ -214,12 +240,13 @@ def _provenance(issue, snapshot, revision, bound):
     return reasons
 
 
-def release_readiness(analysis, required, ci=(), evidence=None, revision=None, snapshot=None, required_checks=None):
+def release_readiness(analysis, required, ci=(), evidence=None, revision=None, snapshot=None, required_checks=None, links=None):
     """Ready only when every piece of release evidence is bound to ONE immutable target `revision` (full commit SHA):
     - `snapshot` must be the exact snapshot the analysis consumed (`analysis.snapshot_digest`, see contracts.snapshot_digest);
-    - completion and merge come from that snapshot: the issue is
-      `completed` (canceled is rejected), at least one linked PR is merged, each merged PR's `merge_commit` is a full SHA and
-      `git merge-base --is-ancestor merge_commit revision` holds in the snapshot's repository path. Caller booleans are ignored;
+    - completion comes from that snapshot (`completed`; canceled is rejected); the implementing PRs come ONLY from the operator's
+      release link map `links` (see `release_links`): each mapped (repo, number) must be a merged PR in the snapshot whose
+      `merge_commit` is a commit contained in `revision` (`git merge-base --is-ancestor`). PR free text and caller booleans are
+      never evidence;
     - every canonical gate (v0.5 assessment + mission + declared profile, see `canonical_gates`) passed at `revision`;
     - CI: every check in the explicit `required_checks` inventory has a latest run (UTC-chronological, see `ci_time`) on
       `revision` that passed; runs on other SHAs never count, and any check whose latest run on `revision` failed also blocks.
@@ -251,9 +278,10 @@ def release_readiness(analysis, required, ci=(), evidence=None, revision=None, s
     if evidence is not None and not isinstance(evidence, dict): reasons.append('evidence malformed'); evidence = {}
     evidence = evidence or {}
     if not isinstance(required, (list, tuple)) or not all(isinstance(i, str) for i in required): reasons.append('required issues malformed'); required = []
+    link_map, why = release_links(links, required); reasons += why
     for i in required:
         if status.get(i) != 'closed': reasons.append(f'{i}: unknown issue' if i not in status else f'{i}: {status[i]}'); continue
-        if snapshot is not None: reasons += _provenance(i, snapshot, revision, bound)
+        if snapshot is not None and i in link_map: reasons += _provenance(i, snapshot, revision, bound, link_map[i])
         ev = evidence.get(i) if isinstance(evidence.get(i), dict) else {}
         gates, why = canonical_gates(analysis, i, ev.get('profile'), profiles, recomputed); reasons += why
         given = ev.get('gates') if isinstance(ev.get('gates'), dict) else {}
@@ -307,13 +335,13 @@ def recommend(analysis):
     return out
 
 
-def health_report(analysis, ci=(), release_required=(), evidence=None, revision=None, snapshot=None, required_checks=None):
+def health_report(analysis, ci=(), release_required=(), evidence=None, revision=None, snapshot=None, required_checks=None, links=None):
     alerts = ([{'kind': 'blocked', 'subject': b['id'], 'detail': b['reasons']} for b in blocked(analysis)]
               + [{'kind': 'divergence:' + f['kind'], 'subject': f.get('issue') or f.get('pr') or '?', 'detail': [f['severity']]} for f in analysis['reconciliation']['findings']]
               + [{'kind': r['kind'], 'subject': r['name'], 'detail': []} for r in regressions(ci)]
               + [{'kind': 'dependency_cycle', 'subject': ','.join(c), 'detail': []} for c in analysis['graph']['cycles']])
     return {'alerts': alerts, 'counts': analysis['counts'], 'reconciliation_counts': analysis['reconciliation']['counts'],
-            'release': release_readiness(analysis, release_required, ci, evidence, revision, snapshot, required_checks),
+            'release': release_readiness(analysis, release_required, ci, evidence, revision, snapshot, required_checks, links),
             'next_missions': [{'id': r['id'], 'rank': r['rank']} for r in analysis['prioritization']['ranking'][:3]],
             'parallel': parallel_opportunities(analysis), 'unconfirmed_dependency_hypotheses': len(analysis['graph']['hypotheses']),
             'recommendations': recommend(analysis), 'read_only': True}
@@ -346,6 +374,7 @@ def main():
     ap.add_argument('--revision', help='immutable target revision (full commit SHA) all release evidence must be bound to')
     ap.add_argument('--snapshot', help='normalized v0.5 snapshot the analysis was built from (completion/merge provenance)')
     ap.add_argument('--required-check', action='append', default=None, help='required CI check name (trusted inventory); repeatable')
+    ap.add_argument('--links', help='operator release link map JSON [{"issue", "repo", "number"}] (not authenticated)')
     a = ap.parse_args()
     try: analysis = json.loads(Path(a.analysis).read_text())
     except (OSError, ValueError) as e:
@@ -358,7 +387,7 @@ def main():
     ci = load(a.ci, 'ci')
     try:
         rep = health_report(analysis, () if ci is None else ci, a.release_required, load(a.evidence, 'evidence'), a.revision,
-                            load(a.snapshot, 'snapshot'), a.required_check)
+                            load(a.snapshot, 'snapshot'), a.required_check, load(a.links, 'links'))
     except (KeyError, TypeError, AttributeError, ValueError) as e:  # analysis not in the v0.5 shape: report, never pass
         print(json.dumps({'release': {'ready': False, 'revision': a.revision, 'reasons': unreadable + [f'analysis malformed: {type(e).__name__}']}}, indent=2))
         raise SystemExit(1)

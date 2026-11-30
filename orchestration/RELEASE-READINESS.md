@@ -24,6 +24,7 @@ gh pr list --json …,mergeCommit   (adapters.PR_FIELDS)
 | `snapshot` | `jarvis_intel.py snapshot` (digest must match the analysis) | **completion** (`state_type == 'completed'`; `canceled` is rejected), **merge** (a linked PR with `state == 'merged'` and a full-SHA `merge_commit`), repository paths (`--repositories`) |
 | local git | read-only queries in `repositories[pr.repo].path` | the target revision exists, and every merged PR's `merge_commit` is an ancestor of it (or equal to it) |
 | `evidence` | caller | per-issue gate results `{gate: {"status": "pass", "revision": <target>}}` and an optional `profile` (added to the canonical set) |
+| `links` | operator (`--links`), reviewed with the release; **not authenticated** | the implementation link: `[{"issue", "repo", "number"}]`, exhaustive for the required issues, exact keys, no extras or duplicates |
 | `required_checks` | operator, from a trusted inventory (branch protection / workflow definition) | the CI checks that must pass |
 | `ci` | caller (CI export) | runs `{"name", "status", "at", "sha"}` |
 
@@ -42,7 +43,7 @@ Caller booleans such as `completed: true` or `merged: true` are not evidence. Th
 - **Uniqueness:** the presented snapshot must hold one record per issue id (case-insensitive) and one per `(repo, number)` pull request. A duplicate blocks before any completion or merge decision, even when the digest matches, because a last-record-wins lookup could pick the favourable record.
 - **Completion and merge:** the issue blocks when any of these holds:
   - the snapshot digest differs, or the issue is not `completed`;
-  - no merged PR **explicitly closes** the issue (`closes`: a PR body line starting with `Closes/Fixes/Resolves <ID>`). Title, branch and casual mentions (`issue_refs`) are not evidence;
+  - the release link map (`--links`) has no entry for the issue, or a mapped `(repo, number)` is not a merged PR in the snapshot. PR free text (title, branch, body, `issue_refs`) is never evidence;
   - the target or a merge commit is not exactly a `commit` object (an annotated tag, tree or blob is rejected);
   - a merged PR has no full-SHA `merge_commit` or no repository path;
   - the target revision is absent from the repository;
@@ -60,5 +61,5 @@ Caller booleans such as `completed: true` or `merged: true` are not evidence. Th
 jarvis_intel.py snapshot --linear L.json --prs o/r=PRS.json --repositories REPOS.json > SNAP.json
 jarvis_intel.py analyze SNAP.json > A.json
 proactive.py A.json --snapshot SNAP.json --ci CI.json --evidence EV.json \
-  --release-required SNL-1 --required-check unit --required-check lint --revision <full sha>
+  --release-required SNL-1 --required-check unit --required-check lint --links LINKS.json --revision <full sha>
 ```

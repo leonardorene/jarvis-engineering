@@ -21,7 +21,7 @@
   "state": "MERGED",
   "isDraft": false,
   "headRefName": "codex/snl-12-wallet",
-  "body": "Closes SNL-12",
+  "body": "SNL-12",
   "url": "https://vcs.example.invalid/pr/12",
   "statusCheckRollup": [
    {
@@ -36,7 +36,7 @@
   "state": "MERGED",
   "isDraft": false,
   "headRefName": "codex/snl-13-export",
-  "body": "Fixes SNL-13",
+  "body": "SNL-13",
   "url": "https://vcs.example.invalid/pr/13",
   "statusCheckRollup": [
    {

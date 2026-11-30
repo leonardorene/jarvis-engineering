@@ -83,6 +83,9 @@ class ReleaseRevisionBindingTests(GitRepoCase):
         self.snap['repositories'] = {'o/r': {'available': True, 'path': str(self.repo)}}
         self.ci = [{'name': 'unit', 'status': 'pass', 'at': '2026-11-30T12:00:00Z', 'sha': self.T}]
         self.ev = {'gates': {'unit': {'status': 'pass', 'revision': self.T}}}
+        self.pr_no = 12
+
+    def links(self): return [{'issue': self.i, 'repo': 'o/r', 'number': self.pr_no}]
 
     def analysis(self):
         """Analysis of the CURRENT snapshot (so it carries its digest), with optional analysis-side patches."""
@@ -95,7 +98,7 @@ class ReleaseRevisionBindingTests(GitRepoCase):
     def run_(self, ev=None, ci=None, revision=None, required=None, checks=('unit',), snap=0, a=None):
         return p.release_readiness(self.analysis() if a is None else a, [self.i] if required is None else required, self.ci if ci is None else ci,
                                    {self.i: self.ev if ev is None else ev}, self.T if revision is None else revision,
-                                   self.snap if snap == 0 else snap, list(checks) if checks is not None else None)
+                                   self.snap if snap == 0 else snap, list(checks) if checks is not None else None, self.links())
 
     def test_verified_evidence_is_ready(self):
         self.assertEqual(self.run_(), {'ready': True, 'revision': self.T, 'reasons': []})
@@ -138,7 +141,7 @@ class ReleaseRevisionBindingTests(GitRepoCase):
 
     def test_merge_provenance(self):
         ref = f'{self.i}: PR o/r#12'
-        self.pr['state'] = 'open'; self.assertFalse(self.run_()['ready']); self.pr['state'] = 'merged'
+        self.pr['state'] = 'open'; self.assertIn(f"{self.i}: mapped PR o/r#12 is 'open', not merged", self.run_()['reasons']); self.pr['state'] = 'merged'
         self.pr['merge_commit'] = None; self.assertIn(f'{ref}: merge commit not in snapshot as a full SHA', self.run_()['reasons'])
         self.pr['merge_commit'] = 'feat'; self.assertIn(f'{ref}: merge commit not in snapshot as a full SHA', self.run_()['reasons'])
         self.pr['merge_commit'] = self.outside
@@ -153,7 +156,7 @@ class ReleaseRevisionBindingTests(GitRepoCase):
 
     def test_canonical_gates_include_spec_profiles_and_mission(self):
         self.i = 'SNL-1'  # spec requires e2e on top of the service_logic profile
-        self.snap['pull_requests'].append({**self.pr, 'number': 99, 'issue_refs': ['SNL-1'], 'closes': ['SNL-1']})
+        self.snap['pull_requests'].append({**self.pr, 'number': 99, 'issue_refs': ['SNL-1']}); self.pr_no = 99
         unit = {'status': 'pass', 'revision': self.T}
         self.assertEqual(self.run_(ev={'gates': {'unit': unit}})['reasons'], ['SNL-1: gate e2e not passed'])
         self.assertTrue(self.run_(ev={'gates': {'unit': unit, 'e2e': unit}})['ready'])
@@ -226,7 +229,9 @@ class ReleaseRevisionBindingTests(GitRepoCase):
         self.assertIn('snapshot digest differs from the one the analysis consumed', self.run_(a=a, snap={'issues': float('nan')})['reasons'])
 
     def test_health_report(self):
-        r = p.health_report(self.analysis(), self.ci, [self.i], {self.i: self.ev}, self.T, self.snap, ['unit'])
+        r = p.health_report(self.analysis(), self.ci, [self.i], {self.i: self.ev}, self.T, self.snap, ['unit'], self.links())
+        self.assertIn('release link map not provided (explicit issue -> repo/PR map required)',
+                      p.health_report(self.analysis(), self.ci, [self.i], {self.i: self.ev}, self.T, self.snap, ['unit'])['release']['reasons'])
         self.assertTrue(r['release']['ready']); self.assertEqual(r['release']['revision'], self.T)
 
 
@@ -255,6 +260,7 @@ class MergeCommitAcquisitionTests(GitRepoCase):
             (d / 'repos.json').write_text(json.dumps({'o/r': {'available': True, 'path': str(self.repo)}}))
             (d / 'ci.json').write_text(json.dumps([{'name': 'unit', 'status': 'pass', 'at': '2026-11-30T12:00:00Z', 'sha': self.target}]))
             (d / 'ev.json').write_text(json.dumps({'SNL-12': {'gates': {'unit': {'status': 'pass', 'revision': self.target}}}}))
+            (d / 'links.json').write_text(json.dumps([{'issue': 'SNL-12', 'repo': 'o/r', 'number': 12}]))
             run = lambda *c: subprocess.run([sys.executable, *map(str, c)], capture_output=True, text=True)
             snap = run(root / 'jarvis_intel.py', 'snapshot', '--linear', fx / 'backlog.json', '--prs', f'o/r={d / "prs.json"}',
                        '--executions', fx / 'executions.json', '--repositories', d / 'repos.json')
@@ -262,7 +268,7 @@ class MergeCommitAcquisitionTests(GitRepoCase):
             ana = run(root / 'jarvis_intel.py', 'analyze', d / 'snap.json', '--context', fx / 'context.json')
             self.assertEqual(ana.returncode, 0, ana.stderr); (d / 'a.json').write_text(ana.stdout)
             base = [root / 'proactive.py', d / 'a.json', '--snapshot', d / 'snap.json', '--ci', d / 'ci.json', '--evidence', d / 'ev.json',
-                    '--release-required', 'SNL-12', '--required-check', 'unit']
+                    '--release-required', 'SNL-12', '--required-check', 'unit', '--links', d / 'links.json']
             rel = lambda *extra: (lambda r: (r.returncode, json.loads(r.stdout)['release']))(run(*base, *extra))
             self.assertEqual(rel('--revision', self.target), (0, {'ready': True, 'revision': self.target, 'reasons': []}))
             self.assertFalse(rel('--revision', self.outside)[1]['ready'])  # merge not contained

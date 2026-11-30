@@ -43,6 +43,7 @@ class Chain:
         self.required_checks = ['unit', 'lint']
         self.evidence = {ISSUE: {'gates': {'unit': {'status': 'pass', 'revision': target}}}}
         self.required = [ISSUE]
+        self.links = [{'issue': ISSUE, 'repo': 'o/r', 'number': 12}]  # operator release link map (not authenticated)
         self.after_snapshot = None   # mutate the snapshot AFTER analysis (tampering / substitution)
         self.after_analysis = None   # mutate the analysis after it was produced
 
@@ -61,7 +62,7 @@ class Chain:
 
     def run(self):
         snap, analysis = self.build()
-        return p.release_readiness(analysis, self.required, self.ci, self.evidence, self.revision, snap, self.required_checks)
+        return p.release_readiness(analysis, self.required, self.ci, self.evidence, self.revision, snap, self.required_checks, self.links)
 
 
 class ProvenanceMatrix(unittest.TestCase):
@@ -100,14 +101,15 @@ class ProvenanceMatrix(unittest.TestCase):
     def test_OK2_cli_chain_matches_in_process(self):
         with tempfile.TemporaryDirectory() as d:
             d = Path(d); run = lambda *a: subprocess.run([sys.executable, *map(str, a)], capture_output=True, text=True)
-            for name, data in (('prs', self.c.prs), ('repos', self.c.repositories), ('ci', self.c.ci), ('ev', self.c.evidence)):
+            for name, data in (('prs', self.c.prs), ('repos', self.c.repositories), ('ci', self.c.ci), ('ev', self.c.evidence), ('links', self.c.links)):
                 (d / f'{name}.json').write_text(json.dumps(data))
             s = run(ROOT / 'jarvis_intel.py', 'snapshot', '--linear', FX / 'backlog.json', '--prs', f'o/r={d / "prs.json"}',
                     '--executions', FX / 'executions.json', '--repositories', d / 'repos.json')
             (d / 'snap.json').write_text(s.stdout)
             a = run(ROOT / 'jarvis_intel.py', 'analyze', d / 'snap.json', '--context', FX / 'context.json'); (d / 'a.json').write_text(a.stdout)
             r = run(ROOT / 'proactive.py', d / 'a.json', '--snapshot', d / 'snap.json', '--ci', d / 'ci.json', '--evidence', d / 'ev.json',
-                    '--release-required', ISSUE, '--required-check', 'unit', '--required-check', 'lint', '--revision', self.target)
+                    '--release-required', ISSUE, '--required-check', 'unit', '--required-check', 'lint', '--revision', self.target,
+                    '--links', d / 'links.json')
             self.assertEqual(json.loads(r.stdout)['release'], {'ready': True, 'revision': self.target, 'reasons': []})
             self.assertEqual(json.loads(a.stdout)['snapshot_digest'], contracts.snapshot_digest(json.loads(s.stdout)))
 
@@ -177,6 +179,7 @@ class ProvenanceMatrix(unittest.TestCase):
         self.c.required = ['SNL-1']  # its spec requires e2e; give it a merged PR so only gates are under test
         self.c.prs.append({**self.c.raw_pr(12), 'number': 99, 'title': 'SNL-1 fix', 'body': 'Resolves SNL-1', 'mergeCommit': {'oid': self.merge}})
         self.c.evidence = {'SNL-1': {'gates': {'unit': {'status': 'pass', 'revision': self.target}}}}
+        self.c.links = [{'issue': 'SNL-1', 'repo': 'o/r', 'number': 99}]
         self.blocked('SNL-1: gate e2e not passed')
         self.c.evidence['SNL-1']['gates']['e2e'] = {'status': 'pass', 'revision': self.target}
         self.assertTrue(self.c.run()['ready'])
@@ -199,11 +202,12 @@ class ProvenanceMatrix(unittest.TestCase):
 
     # ---- P: pull request / merge ---------------------------------------------------------------------------------------------
     def test_P1_pr_not_merged(self):
-        self.c.raw_pr(12)['state'] = 'OPEN'; self.blocked(f'{ISSUE}: no merged pull request explicitly closes it')
+        self.c.raw_pr(12)['state'] = 'OPEN'; self.blocked(f"{ISSUE}: mapped PR o/r#12 is 'open', not merged")
 
-    def test_P2_pr_links_another_issue(self):
-        pr = self.c.raw_pr(12); pr.update(title='SNL-11 wallet screen', body='SNL-11', headRefName='codex/snl-11')
-        self.blocked(f'{ISSUE}: no merged pull request explicitly closes it')
+    def test_P2_mapped_pr_must_exist_exactly(self):
+        for repo, num in (('o/r', 77), ('O/R', 12), ('o/other', 12)):
+            self.c.links = [{'issue': ISSUE, 'repo': repo, 'number': num}]
+            self.blocked(f'{ISSUE}: mapped PR {repo}#{num} not in snapshot')
 
     def test_P3_export_without_merge_commit(self):
         del self.c.raw_pr(12)['mergeCommit']; self.blocked(f'{ISSUE}: PR o/r#12: merge commit not in snapshot as a full SHA')
@@ -223,6 +227,8 @@ class ProvenanceMatrix(unittest.TestCase):
 
     def test_P8_second_merged_pr_outside_target(self):
         self.c.prs.append({**self.c.raw_pr(12), 'number': 98, 'mergeCommit': {'oid': self.outside}})
+        self.assertTrue(self.c.run()['ready'])  # an unmapped PR is not part of the release
+        self.c.links.append({'issue': ISSUE, 'repo': 'o/r', 'number': 98})
         self.blocked(f'{ISSUE}: PR o/r#98: merge commit {self.outside} not contained in target revision')
 
     # ---- R: target revision ----------------------------------------------------------------------------------------------------
@@ -315,7 +321,7 @@ class ProvenanceMatrix(unittest.TestCase):
         self.c.raw_issue(ISSUE)['statusType'] = 'started'; self.c.raw_pr(12)['state'] = 'OPEN'
         self.c.after_analysis = lambda a: next(r for r in a['readiness'] if r['id'] == ISSUE).update(status='closed')
         self.c.evidence[ISSUE].update(completed=True, merged=True, revision=self.target)
-        self.blocked(f"{ISSUE}: snapshot state 'started' is not completed", f'{ISSUE}: no merged pull request explicitly closes it')
+        self.blocked(f"{ISSUE}: snapshot state 'started' is not completed", f"{ISSUE}: mapped PR o/r#12 is 'open', not merged")
 
     # ---- U: record uniqueness in the (digest-matching) snapshot -------------------------------------------------------------
     def test_U1_duplicate_issue_canceled_then_completed(self):
@@ -339,7 +345,7 @@ class ProvenanceMatrix(unittest.TestCase):
         snap, _ = self.c.build()
         snap['pull_requests'].append({**next(x for x in snap['pull_requests'] if x['number'] == 12), 'number': '12', 'state': 'closed'})
         a = json.loads(json.dumps(pipeline.analyze(snap, adapters.load_json(FX / 'context.json'))))
-        r = p.release_readiness(a, [ISSUE], self.c.ci, self.c.evidence, self.target, snap, self.c.required_checks)
+        r = p.release_readiness(a, [ISSUE], self.c.ci, self.c.evidence, self.target, snap, self.c.required_checks, self.c.links)
         self.assertFalse(r['ready']); self.assertIn("snapshot pull request malformed: PR o/r#'12': number is not a positive integer", r['reasons'])
         self.assertEqual(p.snapshot_uniqueness(snap), ['snapshot has duplicate pull request o/r#12'])  # also a duplicate by text
 
@@ -349,31 +355,77 @@ class ProvenanceMatrix(unittest.TestCase):
         self.assertEqual(p.snapshot_uniqueness(other), [])
         self.assertEqual(p.snapshot_uniqueness(snap), [])
 
-    # ---- L: explicit implementation link (PR -> issue) --------------------------------------------------------------------------
-    def link_body(self, body, title='Wallet screen', branch='codex/wallet'):
-        self.c.raw_pr(12).update(body=body, title=title, headRefName=branch)
+    # ---- L: release link map (operator issue -> repo/PR; PR free text is never evidence) ------------------------------------------
+    def no_map_with_body(self, body):
+        self.c.raw_pr(12)['body'] = body; self.c.links = None
+        self.blocked('release link map not provided (explicit issue -> repo/PR map required)')
 
-    def test_L1_casual_negative_mention_is_not_a_link(self):
-        self.link_body('Does not implement SNL-12')
-        self.blocked(f'{ISSUE}: no merged pull request explicitly closes it (only mentioned)')
+    def test_L1_quoted_closing_line_is_not_evidence(self):
+        self.no_map_with_body('> Closes SNL-12')
 
-    def test_L2_keyword_mid_sentence_is_not_a_link(self):
-        self.link_body('This does not fix SNL-12; see follow-up.')
-        self.blocked(f'{ISSUE}: no merged pull request explicitly closes it (only mentioned)')
+    def test_L2_fenced_closing_line_is_not_evidence(self):
+        self.no_map_with_body('```\nCloses SNL-12\n```')
 
-    def test_L3_title_or_branch_reference_is_not_a_link(self):
-        self.link_body('Wallet work', title='SNL-12 wallet screen', branch='codex/snl-12-wallet')
-        self.blocked(f'{ISSUE}: no merged pull request explicitly closes it (only mentioned)')
+    def test_L3_follow_up_wording_is_not_evidence(self):
+        self.no_map_with_body('Fix SNL-12 in a separate PR')
 
-    def test_L4_closing_a_longer_id_does_not_link_its_prefix(self):
-        self.link_body('Closes SNL-123')
-        r = self.blocked(f'{ISSUE}: no merged pull request explicitly closes it')
-        self.assertEqual(contracts.closes_refs('Closes SNL-123'), ['SNL-123'])
+    def test_L4_even_a_canonical_closing_line_is_not_evidence(self):
+        self.c.raw_pr(12)['title'] = 'SNL-12 wallet'; self.no_map_with_body('Closes SNL-12')
 
-    def test_L5_explicit_closing_forms_link(self):
-        for body in ('Closes SNL-12', 'fixes: SNL-13, SNL-12', '- Resolved SNL-12 and SNL-13', '> FIXED SNL-12'):
-            self.link_body(body); self.assertTrue(self.c.run()['ready'], body)
-        self.assertEqual(contracts.closes_refs('Closes SNL-12\nDoes not fix SNL-13'), ['SNL-12'])
+    def test_L5_explicit_map_is_the_link_whatever_the_pr_text(self):
+        for body in ('Does not implement SNL-12', '', 'unrelated'):
+            self.c.raw_pr(12).update(body=body, title='misc', headRefName='misc')
+            self.assertTrue(self.c.run()['ready'], body)
+
+    def test_L6_malformed_map(self):
+        good = {'issue': ISSUE, 'repo': 'o/r', 'number': 12}
+        cases = {'not a list': ({'SNL-12': 12}, 'release link map is not a non-empty list'),
+                 'empty': ([], 'release link map is not a non-empty list'),
+                 'reviewed flag': ([{**good, 'reviewed': True}], 'release link 0: must have exactly the keys issue, repo, number'),
+                 'missing key': ([{'issue': ISSUE, 'number': 12}], 'release link 0: must have exactly the keys issue, repo, number'),
+                 'entry not object': (['SNL-12'], 'release link 0: must have exactly the keys issue, repo, number'),
+                 'lower-case issue': ([{**good, 'issue': 'snl-12'}], 'release link 0: issue is not a canonical id'),
+                 'repo empty': ([{**good, 'repo': ''}], 'release link 0: repo is not a non-empty string'),
+                 'repo list': ([{**good, 'repo': ['o/r']}], 'release link 0: repo is not a non-empty string'),
+                 'number text': ([{**good, 'number': '12'}], 'release link 0: number is not a positive integer'),
+                 'number bool': ([{**good, 'number': True}], 'release link 0: number is not a positive integer'),
+                 'number zero': ([{**good, 'number': 0}], 'release link 0: number is not a positive integer')}
+        for name, (links, reason) in cases.items():
+            with self.subTest(name):
+                self.c.links = links; self.blocked(reason)
+
+    def test_L7_map_must_cover_every_required_issue(self):
+        self.c.required = [ISSUE, 'SNL-13']
+        self.c.evidence['SNL-13'] = self.c.evidence[ISSUE]
+        self.blocked('SNL-13: no entry in the release link map')
+
+    def test_L8_map_must_not_name_issues_outside_the_release(self):
+        self.c.links.append({'issue': 'SNL-13', 'repo': 'o/r', 'number': 13})
+        self.blocked('release link map names SNL-13, which is not a required issue')
+
+    def test_L9_duplicate_map_entry(self):
+        self.c.links.append(dict(self.c.links[0])); self.blocked('release link 1: duplicate SNL-12 -> o/r#12')
+
+    def test_L10_map_is_unauthenticated_operator_authority(self):
+        # LIMIT, documented: a wrong but well-formed map naming another merged PR whose merge is in the target is accepted.
+        # Nothing in the snapshot can refute it; only review of the map (or a future signed source) can.
+        self.c.raw_pr(13)['mergeCommit'] = {'oid': self.merge}
+        self.c.links = [{'issue': ISSUE, 'repo': 'o/r', 'number': 13}]
+        self.assertTrue(self.c.run()['ready'])
+
+    def test_L11_cli_requires_and_reads_the_map(self):
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d); snap, a = self.c.build()
+            for name, data in (('a', a), ('s', snap), ('ci', self.c.ci), ('ev', self.c.evidence), ('links', self.c.links)):
+                (d / f'{name}.json').write_text(json.dumps(data))
+            (d / 'bad').write_text('{')
+            base = [sys.executable, str(ROOT / 'proactive.py'), d / 'a.json', '--snapshot', d / 's.json', '--ci', d / 'ci.json',
+                    '--evidence', d / 'ev.json', '--release-required', ISSUE, '--required-check', 'unit', '--required-check', 'lint',
+                    '--revision', self.target]
+            rel = lambda *x: json.loads(subprocess.run([*map(str, base), *map(str, x)], capture_output=True, text=True).stdout)['release']
+            self.assertTrue(rel('--links', d / 'links.json')['ready'])
+            self.assertIn('release link map not provided (explicit issue -> repo/PR map required)', rel()['reasons'])
+            r = rel('--links', d / 'bad'); self.assertFalse(r['ready']); self.assertIn('links unreadable: JSONDecodeError', r['reasons'])
 
     # ---- T: object types ------------------------------------------------------------------------------------------------------------
     def test_T1_target_is_annotated_tag(self):
@@ -398,7 +450,7 @@ class ProvenanceMatrix(unittest.TestCase):
         snap, _ = self.c.build(); mutate(snap)
         try: a = json.loads(json.dumps(pipeline.analyze(snap, adapters.load_json(FX / 'context.json'))))
         except Exception: _, a = self.c.build(); a = {**a, 'snapshot_digest': contracts.snapshot_digest(snap)}  # analyze itself rejects it
-        return p.release_readiness(a, [ISSUE], self.c.ci, self.c.evidence, self.target, snap, self.c.required_checks)
+        return p.release_readiness(a, [ISSUE], self.c.ci, self.c.evidence, self.target, snap, self.c.required_checks, self.c.links)
 
     def test_F1_malformed_pr_and_issue_records(self):
         def pr(s): return next(x for x in s['pull_requests'] if x['number'] == 12)
@@ -411,9 +463,7 @@ class ProvenanceMatrix(unittest.TestCase):
             'number zero': lambda s: pr(s).update(number=0),
             'issue_refs dict': lambda s: pr(s).update(issue_refs={'SNL-12': 1}),
             'issue_refs string': lambda s: pr(s).update(issue_refs='SNL-123'),
-            'closes dict': lambda s: pr(s).update(closes={'SNL-12': 1}),
-            'closes string': lambda s: pr(s).update(closes='SNL-123'),
-            'closes lower-case id': lambda s: pr(s).update(closes=['snl-12']),
+            'issue_refs lower-case id': lambda s: pr(s).update(issue_refs=['snl-12']),
             'pr not object': lambda s: s['pull_requests'].append('SNL-12'),
             'prs dict': lambda s: s.update(pull_requests={'12': 'merged'}),
             'issue id int': lambda s: issue(s).update(id=12),
