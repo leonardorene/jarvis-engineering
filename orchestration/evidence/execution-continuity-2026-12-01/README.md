@@ -50,6 +50,19 @@ The Claude review of `df6b4a0` identified F1–F5 as local corrections. This che
 
 These residual limitations are documented and were not expanded into this F1–F5 correction scope.
 
+## Rework Circuit Breaker follow-up (2026-12-01)
+
+The follow-up against `f434f6b` addressed two local transition defects without changing the EC1–EC4 architecture:
+
+- Claim replay now checks the current ownership observation, latest validated snapshot, blockers/suspension, activity status, attempt and dependency eligibility. The idempotency key identifies an existing claim; it does not preserve authority after the activity completes or current conditions stop execution. A still-running activity can resume only through its matching claim and only while it remains eligible.
+- If `continuity.recorded` was appended but recovery acknowledgement was interrupted, exact replay re-runs the validated, per-mission acknowledgement under the existing journal lock. Recovery markers remain until every listed mission is reconciled; replay for one mission cannot clear another mission's unresolved recovery state.
+- The requested counterproof set covers replay after completion, global block/suspension, ownership change, legitimate replay without duplicate append, append-before-ack interruption, recovery with the same idempotency key, partial multi-mission reconciliation, and inconclusive evidence preserving the blocker and quarantined bytes. Focused retry/F1–F2, rollback, journal recovery and four validator-guard counterproofs also passed.
+- Two isolated mutation probes disabled the new current-state replay guards and same-key recovery acknowledgement; their corresponding counterproofs failed as intended. Mutants ran only in temporary copies.
+- Evidence records marked `observed` are validated as snapshot references and required for terminal/retry states, but the EC-01 path does not dereference artifacts, authenticate their producer, or establish their substantive truth. Quarantined journal bytes are separately preserved and SHA-256 checked against their filenames. `validate_execution_for_mission` checks checkpoint reference linkage and digest shape, not checkpoint-chain integrity.
+- F1/F2 remain enforced: retry claims are exclusive and bound to the recorded failure round; retries require a documented failure and a new observed repair reference. Optional activity flags remain informational and optional activities are treated as required for eligibility/completion (F9). Claims still have no expiry/release/operational ownership-transfer lifecycle (F7, EC5/EC6). These limits were not broadened in this follow-up.
+
+Validation on the follow-up worktree: full suite 375 passed, 0 failed, 0 skipped; `py_compile` passed; smoke 7/7 passed; `git diff --check` passed. No deployment or operational integration was exercised.
+
 ## Validation at original checkpoint `df6b4a0`
 
 The initial EC-01 implementation reported the following before the independent review corrections:

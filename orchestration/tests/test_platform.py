@@ -187,6 +187,112 @@ class PlatformTests(unittest.TestCase):
                 jarvis.events(tmp)
             self.assertFalse(list(Path(tmp).glob('events.jsonl.corrupt-*')))
 
+    def test_claim_replay_after_activity_completed_is_not_authorized(self):
+        mission = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
+        activity = mission['continuity']['activities'][0]['id']
+        obs={'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}
+        with tempfile.TemporaryDirectory() as tmp:
+            claim=jarvis.claim_continuity_activity(tmp,mission,activity,'r1','same-key',obs,'/tmp/wt')
+            self.assertEqual(claim['decision'],'admit')
+            done=continuity_snapshot(mission,{activity:('passed',1)})
+            jarvis.record_continuity(tmp,mission,done,'done')
+            replay=jarvis.claim_continuity_activity(tmp,mission,activity,'r1','same-key',obs,'/tmp/wt')
+            self.assertNotEqual(replay['decision'],'resume')
+
+    def test_claim_replay_after_global_block_or_suspension_is_not_authorized(self):
+        mission = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
+        activity = mission['continuity']['activities'][0]['id']
+        obs={'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}
+        for stopper in ('global_blockers','suspended'):
+            with self.subTest(stopper=stopper), tempfile.TemporaryDirectory() as tmp:
+                self.assertEqual(jarvis.claim_continuity_activity(tmp,mission,activity,'r1','same-key',obs,'/tmp/wt')['decision'],'admit')
+                stopped=continuity_snapshot(mission)
+                stopped[stopper]=[{'scope':'all','reason':'hold'}] if stopper == 'global_blockers' else True
+                if stopper == 'suspended':
+                    stopped['checkpoint_ref']='checkpoint/1'; stopped['checkpoint_digest']='a'*64
+                jarvis.record_continuity(tmp,mission,stopped,'stop')
+                replay=jarvis.claim_continuity_activity(tmp,mission,activity,'r1','same-key',obs,'/tmp/wt')
+                self.assertNotEqual(replay['decision'],'resume')
+
+    def test_claim_replay_after_ownership_change_is_not_authorized(self):
+        mission = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
+        activity = mission['continuity']['activities'][0]['id']; scope=mission['scope'][0]
+        obs={'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}
+        changed={'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[{'role':'executor','scope':scope,'agent':'other','worktree':'/tmp/other'}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(jarvis.claim_continuity_activity(tmp,mission,activity,'r1','same-key',obs,'/tmp/wt')['decision'],'admit')
+            replay=jarvis.claim_continuity_activity(tmp,mission,activity,'r1','same-key',changed,'/tmp/wt')
+            self.assertEqual(replay['decision'],'defer')
+
+    def test_legitimate_claim_replay_does_not_duplicate_claim(self):
+        mission = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
+        activity = mission['continuity']['activities'][0]['id']
+        obs={'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}
+        with tempfile.TemporaryDirectory() as tmp:
+            first=jarvis.claim_continuity_activity(tmp,mission,activity,'r1','same-key',obs,'/tmp/wt')
+            running=continuity_snapshot(mission,{activity:('running',1)})
+            jarvis.record_continuity(tmp,mission,running,'running')
+            replay=jarvis.claim_continuity_activity(tmp,mission,activity,'r1','same-key',obs,'/tmp/wt')
+            self.assertEqual(first['decision'],'admit'); self.assertEqual(replay['decision'],'resume')
+            claims=[e for e in jarvis.events(tmp,mission['mission_id']) if e['type']=='continuity.claimed']
+            self.assertEqual(len(claims),1)
+
+    def _quarantine_known_mission_tail(self, home, mission):
+        tail=b'{"at":"now","data":{},"mission":"'+mission['mission_id'].encode()+b'","seq":'
+        with (Path(home)/'events.jsonl').open('ab') as journal: journal.write(tail); journal.flush(); os.fsync(journal.fileno())
+        jarvis.events(home)
+        return tail, next(Path(home).glob('events.jsonl.corrupt-*'))
+
+    def test_recovery_same_key_completes_ack_after_append_interruption(self):
+        mission = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
+        with tempfile.TemporaryDirectory() as tmp:
+            _,backup=self._quarantine_known_mission_tail(tmp,mission)
+            snapshot=continuity_snapshot(mission); snapshot['recovery_refs']=[backup.name]
+            with patch.object(jarvis,'_acknowledge_recovery',side_effect=OSError('simulated interruption')):
+                with self.assertRaisesRegex(OSError,'simulated interruption'):
+                    jarvis.record_continuity(tmp,mission,snapshot,'reconcile/same')
+            self.assertTrue((Path(tmp)/'events.recovery-required.json').exists())
+            before=len(jarvis.events(tmp,mission['mission_id']))
+            jarvis.record_continuity(tmp,mission,snapshot,'reconcile/same')
+            self.assertFalse((Path(tmp)/'events.recovery-required.json').exists())
+            self.assertEqual(len(jarvis.events(tmp,mission['mission_id'])),before)
+
+    def test_partial_multi_mission_reconciliation_is_idempotent(self):
+        mission_a = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
+        mission_b=copy.deepcopy(mission_a); mission_b['mission_id'] += '-second'; mission_b['objective'] += ' second'
+        obs={'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}
+        with tempfile.TemporaryDirectory() as tmp:
+            jarvis.record_continuity(tmp,mission_a,continuity_snapshot(mission_a),'initial/a')
+            jarvis.record_continuity(tmp,mission_b,continuity_snapshot(mission_b),'initial/b')
+            tail=b'{"at":"now","data":{},"mission":"'+mission_b['mission_id'].encode()+b'","seq":'
+            with (Path(tmp)/'events.jsonl').open('ab') as journal: journal.write(tail); journal.flush(); os.fsync(journal.fileno())
+            jarvis.events(tmp)
+            backup=next(Path(tmp).glob('events.jsonl.corrupt-*'))
+            for mission,key in ((mission_a,'reconcile/a'),(mission_a,'reconcile/a')):
+                snap=continuity_snapshot(mission); snap['recovery_refs']=[backup.name]
+                jarvis.record_continuity(tmp,mission,snap,key)
+            marker=json.loads((Path(tmp)/'events.recovery-required.json').read_text())
+            self.assertEqual(set(marker['resolved']),{mission_a['mission_id']})
+            blocked=jarvis.claim_continuity_activity(tmp,mission_b,mission_b['continuity']['activities'][0]['id'],'r1','blocked/b',obs,'/tmp/wt')
+            self.assertEqual(blocked['decision'],'blocked')
+            snap=continuity_snapshot(mission_b); snap['recovery_refs']=[backup.name]
+            jarvis.record_continuity(tmp,mission_b,snap,'reconcile/b')
+            self.assertFalse((Path(tmp)/'events.recovery-required.json').exists())
+            self.assertEqual(backup.read_bytes(),tail)
+
+    def test_inconclusive_recovery_evidence_preserves_global_blocker(self):
+        mission = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
+        with tempfile.TemporaryDirectory() as tmp:
+            tail=b'{not-json-without-a-mission'
+            with (Path(tmp)/'events.jsonl').open('ab') as journal: journal.write(tail); journal.flush(); os.fsync(journal.fileno())
+            jarvis.events(tmp)
+            marker=Path(tmp)/'events.recovery-required.json'; before=marker.read_bytes()
+            snapshot=continuity_snapshot(mission)
+            with self.assertRaisesRegex(ValueError,'no recoverable mission ID'):
+                jarvis.record_continuity(tmp,mission,snapshot,'inconclusive/unknown')
+            self.assertEqual(marker.read_bytes(),before)
+            self.assertEqual(next(Path(tmp).glob('events.jsonl.corrupt-*')).read_bytes(),tail)
+
     def test_validate_execution_for_mission_proves_four_continuity_guards(self):
         mission = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
         def base():

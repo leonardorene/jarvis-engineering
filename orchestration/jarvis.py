@@ -190,6 +190,11 @@ def emit(home, etype, mission_id, data=None, now=None, mission_contract=None):
             old = next((e for e in prior if e['mission'] == mission_id and e['type'] == etype and e['data'].get('idempotency_key') == idem), None)
             if old:
                 if etype == 'continuity.recorded' and old['data'] != (data or {}): raise ValueError('idempotency key reused with different continuity state')
+                # The event append may have reached disk while acknowledgement
+                # was interrupted. Reapply the validated acknowledgement on
+                # exact replay; _acknowledge_recovery is idempotent per mission.
+                if etype == 'continuity.recorded' and quarantined:
+                    _acknowledge_recovery(home, mission_id)
                 return old
         if etype == 'continuity.recorded':
             from resilience import continuity_snapshot_transition_errors
@@ -273,7 +278,6 @@ def claim_continuity_activity(home, mission, activity_id, round_id, idempotency_
                 return {'decision':'blocked','why':'mission digest changed since claim'}
             if replay['data'].get('activity_id') != activity_id or replay['data'].get('round_id') != round_id:
                 return {'decision':'blocked','why':'idempotency key reused for a different claim'}
-            return {'decision':'resume','claim':replay,'why':'idempotent claim replay'}
         snapshot = {}
         for event in mine:
             if event['type'] == 'continuity.recorded': snapshot = event['data'].get('snapshot', snapshot)
@@ -286,12 +290,45 @@ def claim_continuity_activity(home, mission, activity_id, round_id, idempotency_
         failed_state = states.get(activity_id) == 'failed'
         entry = next((a for a in mission['continuity']['activities'] if a['id'] == activity_id), None)
         if entry is None: return {'decision':'blocked','why':'unknown activity'}
+        prior_claims = [e['data'] for e in mine if e['type'] == 'continuity.claimed' and e['data'].get('activity_id') == activity_id]
+        if replay:
+            # Idempotency proves that this exact claim was appended; it does not
+            # grant continuing authority after the current execution state changes.
+            if snapshot.get('global_blockers') or snapshot.get('suspended'):
+                return {'decision':'defer','why':'current snapshot has a global blocker or suspension'}
+            current = next((a for a in snapshot.get('activities', []) if a.get('id') == activity_id), {})
+            current_status = current.get('status', 'pending')
+            replay_attempt = replay['data'].get('attempt')
+            replay_allowed = current_status in ('pending', 'running')
+            if current_status == 'running' and current.get('attempt') != replay_attempt:
+                replay_allowed = False
+            elif current_status == 'running':
+                # Evaluate dependency and blocker guards as if this owned running
+                # activity were pending; only this exact claim may resume it.
+                states[activity_id] = 'pending'
+            if failed_state:
+                observed_refs = {item['ref'] for item in snapshot.get('evidence', []) if item.get('status') == 'observed'}
+                retry_claims = [claim for claim in prior_claims if claim.get('idempotency_key') != idempotency_key]
+                retry = retry_admission(snapshot.get('failures', []), activity_id, round_id,
+                                        replay['data'].get('repair_ref'), False, retry_claims)
+                replay_allowed = (replay['data'].get('attempt', 0) > current.get('attempt', 0)
+                                  and replay['data'].get('repair_ref') in observed_refs
+                                  and retry.get('decision') == 'admit'
+                                  and retry.get('attempt') == replay_attempt)
+                if replay_allowed:
+                    states[activity_id] = 'pending'
+            if not replay_allowed:
+                return {'decision':'defer','why':'prior claim is no longer authorized by the current activity state'}
+            state = dict(snapshot); state['activities'] = states
+            admission = continuity_eligibility(mission['continuity'], state, mission['scope'])
+            if admission['errors'] or activity_id not in admission['eligible']:
+                return {'decision':'defer','why':'activity is no longer eligible','details':admission}
+            return {'decision':'resume','claim':replay,'why':'idempotent claim replay remains currently eligible'}
         for e in mine:
             if e['type'] != 'continuity.claimed' or e['data'].get('activity_id') != activity_id: continue
             if states.get(activity_id) not in ('passed','failed','blocked','waived','not_applicable'):
                 return {'decision':'defer','why':'activity already claimed','claim':e}
         failures = snapshot.get('failures', [])
-        prior_claims = [e['data'] for e in mine if e['type'] == 'continuity.claimed' and e['data'].get('activity_id') == activity_id]
         if failed_state:
             observed_refs = {item['ref'] for item in snapshot.get('evidence', []) if item.get('status') == 'observed'}
             if repaired_ref not in observed_refs:
