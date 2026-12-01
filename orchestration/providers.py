@@ -307,6 +307,8 @@ def check_record(rec):
         s = rec[name]
         if s['origin'] == 'unknown' and s['state'] != 'unknown': errors.append(f'{name}: unknown origin cannot assert state')
         if s['state'] != 'unknown' and not (s['source_ref'] and s['checked_at']): errors.append(f'{name}: known state requires source and time')
+    up = rec['quota']['used_percent']  # legacy percent quota (Claude, Codex): finite number inside 0..100 or null
+    if up is not None and (not _num(up) or not 0 <= up <= 100): errors.append('quota: used_percent must be a finite number within 0..100')
     if 'budget' in rec: errors += budget_problems(rec)
     if rec['quota']['state'] != 'unknown' and rec['quota']['used_percent'] is None and rec['quota']['state'] != 'exhausted' and 'budget' not in rec:
         errors.append('quota: usable state requires used_percent')
@@ -345,7 +347,7 @@ def _usable(rec, origins, now):
     if rec['availability']['state'] != 'usable': why.append('availability: not usable')
     if native: why += ['budget: ' + r for r in q['reasons']]
     lq = rec['quota']
-    if legacy and (lq['state'] != 'usable' or lq['used_percent'] is None or lq['used_percent'] > 100 - POLICY['reserve_percent']):
+    if legacy and (lq['state'] != 'usable' or not _num(lq['used_percent']) or not 0 <= lq['used_percent'] <= 100 - POLICY['reserve_percent']):
         why.append('quota: exhausted or inside the operational reserve')
     return why
 
