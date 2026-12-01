@@ -235,6 +235,27 @@ class IdentityAndTimeInvariants(Base):
         self.assertEqual(select([r], 'low', later)['decision'], 'admit', 'a fresh sample of the new window admits')
 
 
+class BudgetAgeIsolated(Base):
+    """R2: the budget observation age is checked on its own, with the additional-spend evidence kept fresh, so the spend age check cannot mask it."""
+    def aged(self, name, checked, valid_until='2026-11-29T19:30:00Z'):
+        r = rec(name); r['budget'].update(checked_at=checked, valid_until=valid_until)
+        self.assertEqual(r['budget']['additional_spend']['checked_at'], ISO(CHECKED), 'the spend evidence stays fresh')
+        return r
+
+    def test_exact_limit_and_beyond(self):
+        for name in ('copilot', 'claude', 'codex'):
+            with self.subTest(name=name):
+                self.admits(self.aged(name, '2026-11-29T19:05:00Z'), 'exactly 15 minutes old is accepted')
+                for label, checked in (('15 min + 1 s', '2026-11-29T19:04:59Z'), ('16 min', '2026-11-29T19:04:00Z'), ('25 min', '2026-11-29T18:55:00Z')):
+                    r = self.aged(name, checked); self.blocked(r, msg=label)
+                    self.assertIn('older than the policy maximum age', ' '.join(quota_view(r, NOW)['reasons']), label)
+                r = self.aged(name, '2026-11-29T19:20:01Z', '2026-11-29T19:40:00Z'); self.blocked(r, msg='from the future')
+
+    def test_age_does_not_depend_on_the_validity_window(self):
+        r = self.aged('copilot', '2026-11-29T19:04:00Z', '2026-11-29T19:59:00Z')  # validity still open for 39 minutes, observation 16 minutes old
+        self.blocked(r); self.assertEqual(check_record(r), [], 'structurally valid: only the age gate refuses it')
+
+
 class MixingInvariants(Base):
     def test_units_are_never_mixed_or_converted(self):
         r = rec(); r['quota'].update(state='usable', used_percent=10); self.blocked(r, structural=True)

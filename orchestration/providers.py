@@ -5,6 +5,7 @@ import hashlib
 from datetime import datetime, timezone
 import json
 import math
+import unicodedata
 from pathlib import Path
 import posixpath
 import re
@@ -103,7 +104,7 @@ def admission(records, mission, context, now=None):
     if not isinstance(context, dict): return deferred('admission context not provided')
     if not isinstance(records, list) or not records or any(not isinstance(r, dict) or check_record(r) for r in records):
         return deferred('provider registry invalid')
-    if len({r['provider'] for r in records}) != len(records): return deferred('provider registry has duplicate providers')
+    if len({provider_identity(r['provider']) or r['provider'] for r in records}) != len(records): return deferred('provider registry has duplicate providers')
     models = [(r['provider'], m['model']) for r in records for m in r['models']]
     if len(set(models)) != len(models): return deferred('provider registry has duplicate models')
     try: errs = _context_errors(context, mission, records)
@@ -175,6 +176,18 @@ def admission(records, mission, context, now=None):
 BUDGET_UNITS = ('percent_of_window', 'credits', 'requests')
 
 
+def provider_identity(name):
+    """Canonical provider identity (the single resolver every policy lookup uses), or None for an unknown identity. Normalizes Unicode
+    (NFKC), drops invisible format characters, case-folds and collapses space, hyphen and underscore runs, then matches the explicit
+    `provider_aliases`; `synthetic_providers` are explicitly authorized test stand-ins. Anything else is unknown and never admitted."""
+    if not isinstance(name, str): return None
+    key = ''.join(c for c in unicodedata.normalize('NFKC', name) if unicodedata.category(c) != 'Cf')
+    key = re.sub(r'[\s_\-]+', ' ', key.strip().casefold())
+    for canonical, aliases in POLICY['provider_aliases'].items():
+        if key in aliases: return canonical
+    return key if key in POLICY['synthetic_providers'] else None
+
+
 def _num(v):
     """A real, finite number (bool, NaN, inf, strings and None are not)."""
     return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
@@ -187,7 +200,7 @@ def budget_problems(rec):
     """Structural rules of the optional native `budget` block; shared by `check_record` and by every gate through `quota_view`, so no
     path can read a budget that `check_record` would reject. Providers without a verified native unit and window set accept no budget."""
     b, errors = rec['budget'], []
-    prov = rec['provider']
+    prov = provider_identity(rec['provider'])
     verified, required = POLICY['native_units'].get(prov), POLICY['native_windows'].get(prov)
     windows = b.get('windows')
     if not isinstance(windows, list) or not windows: return ['budget: windows must be a non-empty list']
@@ -272,7 +285,7 @@ def quota_view(rec, now):
             left = _window_left(w)
             if left < POLICY['reserve_percent']:  # same boundary as the legacy quota: exactly the reserve left still preserves it
                 why.append(f"{w['kind']}: remaining {w['unit']} inside the operational reserve"); exhausted = exhausted or left <= 0
-        if evaluated != len(POLICY['native_windows'][rec['provider']]) and not why: why.append('required windows were not all evaluated')
+        if evaluated != len(POLICY['native_windows'][provider_identity(rec['provider'])]) and not why: why.append('required windows were not all evaluated')
         if exhausted: view['state'] = 'exhausted'
     except (KeyError, TypeError, ValueError, OverflowError, AttributeError, ZeroDivisionError):
         why.append('budget block malformed')
@@ -286,7 +299,7 @@ def remaining_percent(rec, now=None):
     now = now or datetime.now(timezone.utc)
     try:
         left = []
-        if 'budget' not in rec or POLICY['native_units'].get(rec['provider']) == 'percent_of_window':
+        if 'budget' not in rec or POLICY['native_units'].get(provider_identity(rec['provider'])) == 'percent_of_window':
             q = rec['quota']
             if q['state'] == 'exhausted': return 0.0
             if not _num(q.get('used_percent')): return None
@@ -335,9 +348,11 @@ def _usable(rec, origins, now):
     if not rec['routing']['auto_enabled']: why.append('not enabled for automatic routing')
     if rec['auth']['state'] != 'authenticated': why.append('not authenticated')
     native = 'budget' in rec
-    if rec['provider'] in POLICY['native_budget_required'] and not native:
+    ident = provider_identity(rec['provider'])
+    if ident is None: why.append('provider identity unknown: not an alias of a known provider nor an authorized synthetic provider')
+    if ident in POLICY['native_budget_required'] and not native:
         why.append('native budget required: the legacy percent quota does not enable this provider')
-    legacy = not native or POLICY['native_units'].get(rec['provider']) == 'percent_of_window'
+    legacy = not native or POLICY['native_units'].get(ident) == 'percent_of_window'
     q = quota_view(rec, now)
     checks = [('availability', rec['availability'])]
     if legacy: checks.append(('quota', rec['quota']))

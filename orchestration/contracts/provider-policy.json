@@ -55,5 +55,36 @@
   },
   "observation_max_age_seconds": 900,
   "observation_max_validity_seconds": 3600,
-  "additional_spend_note": "Additional paid consumption is discarded only by evidence of kind spend_limit_zero from a fresh telemetry source, for the same account, inside the observation age limit. A declaration, a configured extra budget (even with zero consumption) or unknown state is never enough. Paid use needs a separate, explicitly authorized mode that this policy does not define."
+  "additional_spend_note": "Additional paid consumption is discarded only by evidence of kind spend_limit_zero from a fresh telemetry source, for the same account, inside the observation age limit. A declaration, a configured extra budget (even with zero consumption) or unknown state is never enough. Paid use needs a separate, explicitly authorized mode that this policy does not define.",
+  "provider_aliases": {
+    "claude": [
+      "claude",
+      "claude code",
+      "anthropic"
+    ],
+    "codex": [
+      "codex",
+      "openai codex"
+    ],
+    "copilot": [
+      "copilot",
+      "github copilot",
+      "gh copilot",
+      "ghcp"
+    ],
+    "antigravity": [
+      "antigravity"
+    ]
+  },
+  "synthetic_providers": [
+    "a",
+    "b",
+    "c",
+    "p",
+    "x",
+    "provider-a",
+    "standin",
+    "acme"
+  ],
+  "provider_identity_note": "Provider names resolve through one function: Unicode NFKC, invisible format characters removed, case-folded, runs of space, hyphen or underscore collapsed, then matched against provider_aliases. A name not listed there is accepted only if it is in synthetic_providers (explicit test stand-ins); every other name is an unknown identity and is never admitted. All policy tables (native_units, native_windows, native_budget_required) are keyed by the canonical identity, so an alias cannot bypass them."
 }
