@@ -33,7 +33,7 @@ class ProviderTests(unittest.TestCase):
         denied = select(EXAMPLES, 'low', NOW)
         self.assertEqual((denied['decision'], denied['candidate']), ('defer', None))
         ok = select(EXAMPLES, 'low', NOW, operator_authorized=True)
-        self.assertEqual(ok['candidate']['provider'], 'copilot')
+        self.assertEqual(ok['candidate']['provider'], 'standin')
         self.assertEqual(ok['candidate']['model'], 'claude-haiku-5.5')
         self.assertIn('antigravity', ok['excluded'])
 

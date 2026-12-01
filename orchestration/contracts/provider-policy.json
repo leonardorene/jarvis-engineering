@@ -29,5 +29,31 @@
     "claude": "percent_of_window",
     "copilot": "unverified"
   },
-  "native_units_note": "A record may carry an optional budget block only in the unit this table verifies for its provider. 'unverified' (and any provider not listed) accepts no native budget and never admits through one. Units are never converted or mixed. Copilot's unit stays unverified until read from an official, supported source."
+  "native_units_note": "A record may carry an optional budget block only in the unit this table verifies for its provider, with exactly the windows listed in native_windows. 'unverified' (and any provider not listed) accepts no native budget. Units are never converted or mixed. Percent-native providers keep every legacy quota protection in addition to the budget. Copilot's unit stays unverified until read from an official, supported source.",
+  "native_windows": {
+    "codex": [
+      "five_hour",
+      "weekly"
+    ],
+    "claude": [
+      "five_hour",
+      "weekly"
+    ],
+    "copilot": [
+      "monthly"
+    ]
+  },
+  "native_budget_required": [
+    "copilot"
+  ],
+  "native_budget_required_note": "Providers listed here are never admitted through the legacy percent quota: they need a native budget in a verified unit. Copilot stays blocked while its unit is unverified.",
+  "window_max_span_seconds": {
+    "session": 86400,
+    "five_hour": 18000,
+    "weekly": 604800,
+    "monthly": 2678400
+  },
+  "observation_max_age_seconds": 900,
+  "observation_max_validity_seconds": 3600,
+  "additional_spend_note": "Additional paid consumption is discarded only by evidence of kind spend_limit_zero from a fresh telemetry source, for the same account, inside the observation age limit. A declaration, a configured extra budget (even with zero consumption) or unknown state is never enough. Paid use needs a separate, explicitly authorized mode that this policy does not define."
 }

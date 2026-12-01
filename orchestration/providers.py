@@ -4,6 +4,7 @@ import argparse
 import hashlib
 from datetime import datetime, timezone
 import json
+import math
 from pathlib import Path
 import posixpath
 import re
@@ -174,58 +175,128 @@ def admission(records, mission, context, now=None):
 BUDGET_UNITS = ('percent_of_window', 'credits', 'requests')
 
 
-def _budget_errors(rec):
-    """Shape rules for the optional native `budget` block. A record without it keeps the legacy percent `quota` rules unchanged."""
+def _num(v):
+    """A real, finite number (bool, NaN, inf, strings and None are not)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+
+
+def _text(v): return isinstance(v, str) and bool(v.strip())
+
+
+def budget_problems(rec):
+    """Structural rules of the optional native `budget` block; shared by `check_record` and by every gate through `quota_view`, so no
+    path can read a budget that `check_record` would reject. Providers without a verified native unit and window set accept no budget."""
     b, errors = rec['budget'], []
-    verified = POLICY['native_units'].get(rec['provider'])
-    for w in b['windows']:
-        unit, label = w['unit'], f"budget {w['kind']}"
+    prov = rec['provider']
+    verified, required = POLICY['native_units'].get(prov), POLICY['native_windows'].get(prov)
+    windows = b.get('windows')
+    if not isinstance(windows, list) or not windows: return ['budget: windows must be a non-empty list']
+    if not required: errors.append(f'budget: {prov} has no declared native windows')
+    kinds = [w.get('kind') if isinstance(w, dict) else None for w in windows]
+    if required and sorted(map(str, kinds)) != sorted(required):
+        errors.append(f'budget: windows must be exactly {sorted(required)} (missing, duplicate or extra window)')
+    checked, until = _aware(b.get('checked_at')), _aware(b.get('valid_until'))
+    if b.get('origin') == 'unknown' and (b.get('source_ref') or b.get('checked_at')): errors.append('budget: unknown origin cannot carry a source')
+    if b.get('origin') != 'unknown' and not (_text(b.get('source_ref')) and checked): errors.append('budget: known origin requires source and time')
+    if checked and until:
+        if until <= checked or (until - checked).total_seconds() > POLICY['observation_max_validity_seconds']:
+            errors.append('budget: validity window is inverted or longer than the policy maximum')
+    elif b.get('origin') != 'unknown': errors.append('budget: observation needs checked_at and valid_until')
+    if not _text(b.get('account_id')): errors.append('budget: account identity missing')
+    elif rec['auth'].get('account_id') != b['account_id']: errors.append('budget: account identity differs from the authenticated account')
+    spend = b.get('additional_spend') or {}
+    if spend.get('state') == 'disabled' and spend.get('evidence') != 'spend_limit_zero': errors.append('additional_spend: disabled needs spend_limit_zero evidence')
+    if spend.get('evidence') == 'spend_limit_zero' and spend.get('state') != 'disabled': errors.append('additional_spend: spend_limit_zero evidence implies disabled')
+    if spend.get('origin') == 'unknown' and spend.get('state') != 'unknown': errors.append('additional_spend: unknown origin cannot assert state')
+    for w in windows:
+        if not isinstance(w, dict): errors.append('budget: window is not an object'); continue
+        unit, kind = w.get('unit'), w.get('kind')
+        label = f'budget {kind}'
+        reset = _aware(w.get('resets_at'))
+        if reset is None: errors.append(f'{label}: renewal time missing or not timezone-aware')
+        elif checked:
+            span = POLICY['window_max_span_seconds'].get(kind)
+            if reset <= checked or span is None or (reset - checked).total_seconds() > span: errors.append(f'{label}: renewal is not plausible for this window')
         if unit == 'unknown':
             if any(w.get(k) is not None for k in ('used_percent', 'used', 'limit')): errors.append(f'{label}: unknown unit cannot carry values')
             continue
-        if verified not in BUDGET_UNITS: errors.append(f'{label}: native unit for {rec["provider"]} is not verified')
+        if unit not in BUDGET_UNITS: errors.append(f'{label}: unit is not a native unit'); continue
+        if verified not in BUDGET_UNITS: errors.append(f'{label}: native unit for {prov} is not verified')
         elif unit != verified: errors.append(f'{label}: unit {unit} does not match the verified unit {verified}')
-        if unit == 'percent_of_window' and (w.get('used_percent') is None or w.get('used') is not None or w.get('limit') is not None):
-            errors.append(f'{label}: percent unit needs used_percent only')
-        if unit in ('credits', 'requests') and (w.get('used_percent') is not None or w.get('used') is None or not w.get('limit')):
-            errors.append(f'{label}: {unit} unit needs used and a positive limit, never a percentage')
-    if len({w['kind'] for w in b['windows']}) != len(b['windows']): errors.append('budget: duplicate window kind')
-    if b['origin'] == 'unknown' and (b['source_ref'] or b['checked_at']): errors.append('budget: unknown origin cannot carry a source')
-    if b['origin'] != 'unknown' and not (b['source_ref'] and b['checked_at']): errors.append('budget: known origin requires source and time')
-    if b['origin'] == 'operator_observed' and not b['valid_until']: errors.append('budget: operator observation requires valid_until')
-    if any(w['unit'] in ('credits', 'requests') for w in b['windows']) and rec['quota']['used_percent'] is not None:
-        errors.append('budget: a credit or request budget cannot coexist with a quota percentage')
-    for w in b['windows']:
-        if w['unit'] == 'percent_of_window' and rec['quota']['used_percent'] is not None and w['kind'] in ('five_hour', 'session') \
-                and abs(w['used_percent'] - rec['quota']['used_percent']) > 0.5:
-            errors.append('budget: percentage conflicts with quota.used_percent')
+        if unit == 'percent_of_window':
+            if not _num(w.get('used_percent')) or not 0 <= w['used_percent'] <= 100 or w.get('used') is not None or w.get('limit') is not None:
+                errors.append(f'{label}: percent unit needs a finite used_percent in 0..100 only')
+        elif not _num(w.get('used')) or not _num(w.get('limit')) or w.get('used_percent') is not None or w['limit'] <= 0 or not 0 <= w['used'] <= w['limit']:
+            errors.append(f'{label}: {unit} unit needs finite used within a positive limit, never a percentage')
+    if verified in ('credits', 'requests'):
+        if rec['quota']['used_percent'] is not None or rec['quota']['state'] != 'unknown':
+            errors.append('budget: a credit or request budget cannot coexist with a quota percentage or state')
+    elif verified == 'percent_of_window':
+        five = next((w for w in windows if isinstance(w, dict) and w.get('kind') == 'five_hour'), None)
+        q = rec['quota']['used_percent']
+        if five and _num(five.get('used_percent')) and (not _num(q) or abs(five['used_percent'] - q) > 0.5): errors.append('budget: percentage conflicts with quota.used_percent')
     return errors
 
 
+def _window_left(w):
+    return 100 - w['used_percent'] if w['unit'] == 'percent_of_window' else 100 * (w['limit'] - w['used']) / w['limit']
+
+
 def quota_view(rec, now):
-    """Quota-shaped view used by every gate. Legacy records return their own `quota` object untouched. A record with a native
-    budget is evaluated per window and fails closed: unknown unit, no fresh telemetry origin, a renewed window (the sample describes
-    a window that has ended), remaining budget inside the 20% reserve, or additional paid spend that cannot be ruled out."""
+    """Quota-shaped view used by every gate. Legacy records return their own `quota` object untouched. A record with a native budget is
+    fail-closed by construction: it is usable only when no reason is found and every required window was evaluated and affirmed.
+    Reasons: structure, unknown or unverified unit, observation older than the policy age, renewed window, remaining budget inside the
+    20% reserve, or additional paid spend not discarded by fresh evidence. Percent-native providers also keep the legacy quota rules."""
     if 'budget' not in rec: return rec['quota']
     b = rec['budget']
-    view = {'state': 'unknown', 'used_percent': None, 'origin': b['origin'], 'source_ref': b['source_ref'], 'checked_at': b['checked_at'], 'valid_until': b['valid_until'], 'reasons': []}
+    if not isinstance(b, dict): return {'state': 'unknown', 'used_percent': None, 'origin': 'unknown', 'source_ref': None, 'checked_at': None, 'valid_until': None, 'reasons': ['budget block malformed']}
+    view = {'state': 'unknown', 'used_percent': None, 'origin': b.get('origin'), 'source_ref': b.get('source_ref'), 'checked_at': b.get('checked_at'),
+            'valid_until': b.get('valid_until'), 'reasons': []}
     why = view['reasons']
-    if b['additional_spend'] != 'disabled': why.append('additional paid consumption cannot be ruled out')
-    exhausted = False
-    for w in b['windows']:
-        unit = w['unit']
-        reset = _aware(w['resets_at'])
-        if unit not in BUDGET_UNITS: why.append(f"{w['kind']}: budget unit unknown")
-        elif POLICY['native_units'].get(rec['provider']) != unit: why.append(f"{w['kind']}: native unit {unit} is not verified for {rec['provider']}")
-        elif reset is None: why.append(f"{w['kind']}: renewal time unknown")
-        elif reset <= now: why.append(f"{w['kind']}: window renewed since the observation")
-        else:
-            left = 100 - w['used_percent'] if unit == 'percent_of_window' else 100 * (w['limit'] - w['used']) / w['limit']
-            if left <= POLICY['reserve_percent']:
-                why.append(f"{w['kind']}: remaining {unit} inside the operational reserve"); exhausted = exhausted or left <= 0
+    try:
+        problems = budget_problems(rec)
+        if problems: why += problems; return view
+        checked = _aware(b['checked_at'])
+        if checked > now or (now - checked).total_seconds() > POLICY['observation_max_age_seconds']: why.append('observation older than the policy maximum age or from the future')
+        spend = b['additional_spend']
+        s_checked, s_until = _aware(spend['checked_at']), _aware(spend['valid_until'])
+        discarded = (spend['state'] == 'disabled' and spend['evidence'] == 'spend_limit_zero' and spend['origin'] == 'telemetry_fresh' and _text(spend['source_ref'])
+                     and spend['account_id'] == b['account_id'] and s_checked and s_until and s_checked <= now < s_until
+                     and (now - s_checked).total_seconds() <= POLICY['observation_max_age_seconds'])
+        if not discarded: why.append('additional paid consumption cannot be ruled out')
+        exhausted, evaluated = False, 0
+        for w in b['windows']:
+            if w['unit'] not in BUDGET_UNITS: why.append(f"{w['kind']}: budget unit unknown"); continue
+            if _aware(w['resets_at']) <= now: why.append(f"{w['kind']}: window renewed since the observation"); continue
+            evaluated += 1
+            left = _window_left(w)
+            if left < POLICY['reserve_percent']:  # same boundary as the legacy quota: exactly the reserve left still preserves it
+                why.append(f"{w['kind']}: remaining {w['unit']} inside the operational reserve"); exhausted = exhausted or left <= 0
+        if evaluated != len(POLICY['native_windows'][rec['provider']]) and not why: why.append('required windows were not all evaluated')
+        if exhausted: view['state'] = 'exhausted'
+    except (KeyError, TypeError, ValueError, OverflowError, AttributeError, ZeroDivisionError):
+        why.append('budget block malformed')
     if not why: view['state'] = 'usable'
-    elif exhausted: view['state'] = 'exhausted'
     return view
+
+
+def remaining_percent(rec, now=None):
+    """Remaining budget in percent for consumers that plan from a percentage (e.g. `efficiency.plan_budget`): the minimum over the legacy
+    quota (when it applies) and every native window. None when it cannot be read; callers must treat None as no budget. Never mixes units."""
+    now = now or datetime.now(timezone.utc)
+    try:
+        left = []
+        if 'budget' not in rec or POLICY['native_units'].get(rec['provider']) == 'percent_of_window':
+            q = rec['quota']
+            if q['state'] == 'exhausted': return 0.0
+            if not _num(q.get('used_percent')): return None
+            left.append(100 - q['used_percent'])
+        if 'budget' in rec:
+            if budget_problems(rec): return None
+            left += [_window_left(w) for w in rec['budget']['windows'] if w['unit'] in BUDGET_UNITS]
+        return min(left) if left else None
+    except (KeyError, TypeError, ValueError, ZeroDivisionError, AttributeError):
+        return None
 
 
 def check_record(rec):
@@ -236,7 +307,7 @@ def check_record(rec):
         s = rec[name]
         if s['origin'] == 'unknown' and s['state'] != 'unknown': errors.append(f'{name}: unknown origin cannot assert state')
         if s['state'] != 'unknown' and not (s['source_ref'] and s['checked_at']): errors.append(f'{name}: known state requires source and time')
-    if 'budget' in rec: errors += _budget_errors(rec)
+    if 'budget' in rec: errors += budget_problems(rec)
     if rec['quota']['state'] != 'unknown' and rec['quota']['used_percent'] is None and rec['quota']['state'] != 'exhausted' and 'budget' not in rec:
         errors.append('quota: usable state requires used_percent')
     for name in ('availability', 'quota'):
@@ -256,16 +327,25 @@ def effective_origin(status, now):
 
 
 def _usable(rec, origins, now):
-    """Reasons a provider fails the gates when only the given origins may be trusted."""
-    why = []
+    """Reasons a provider fails the gates when only the given origins may be trusted. Every protection of the legacy percent quota keeps
+    applying to every provider that does not use a credit or request budget; a native budget only ADDS requirements (never replaces them)."""
+    why = ['record invalid: ' + e for e in check_record(rec)[:3]]
     if not rec['routing']['auto_enabled']: why.append('not enabled for automatic routing')
     if rec['auth']['state'] != 'authenticated': why.append('not authenticated')
+    native = 'budget' in rec
+    if rec['provider'] in POLICY['native_budget_required'] and not native:
+        why.append('native budget required: the legacy percent quota does not enable this provider')
+    legacy = not native or POLICY['native_units'].get(rec['provider']) == 'percent_of_window'
     q = quota_view(rec, now)
-    for name, s in (('availability', rec['availability']), ('quota', q)):
+    checks = [('availability', rec['availability'])]
+    if legacy: checks.append(('quota', rec['quota']))
+    if native: checks.append(('budget', q))
+    for name, s in checks:
         if s['state'] == 'unknown' or effective_origin(s, now) not in origins: why.append(f'{name}: origin not accepted')
     if rec['availability']['state'] != 'usable': why.append('availability: not usable')
-    if 'budget' in rec: why += ['budget: ' + r for r in q['reasons']]
-    elif q['state'] != 'usable' or q['used_percent'] is None or q['used_percent'] > 100 - POLICY['reserve_percent']:
+    if native: why += ['budget: ' + r for r in q['reasons']]
+    lq = rec['quota']
+    if legacy and (lq['state'] != 'usable' or lq['used_percent'] is None or lq['used_percent'] > 100 - POLICY['reserve_percent']):
         why.append('quota: exhausted or inside the operational reserve')
     return why
 

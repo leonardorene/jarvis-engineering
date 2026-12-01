@@ -43,7 +43,7 @@ def execution_for(mission, head, ok=True):
     ev = [{'kind': 'test', 'ref': 'test/1', 'status': 'observed'}, {'kind': 'delegation', 'ref': 'stand-in-executor', 'status': 'simulated'}]
     if review: ev.append({'kind': 'review', 'ref': 'review/1', 'status': 'observed'})
     return {'contract_version': '1.0', 'task': {'id': mission['mission_id'], 'objective': mission['objective'], 'source_ref': mission['source_refs'][0]['ref']},
-            'executor': {'provider': 'copilot', 'model': 'claude-haiku-5.5', 'reasoning': 'low', 'agent_id': 'stand-in'},
+            'executor': {'provider': 'standin', 'model': 'claude-haiku-5.5', 'reasoning': 'low', 'agent_id': 'stand-in'},
             'ownership': {'coordinator_id': 'coordinator', 'executor_id': 'stand-in', 'reviewer_id': 'reviewer-stand-in' if review else None},
             'review': {'required': review, 'status': 'passed' if review else 'not_applicable', 'evidence_ref': 'review/1' if review else None},
             'quality_profile': mission['quality_gates']['profiles'][0],
@@ -81,7 +81,8 @@ def run(workdir=None, tamper_checkpoint=False, drop_gate=False, context=None, re
         hits = knowledge.retrieve([{'id': 'f1', 'kind': 'fact', 'text': mission['objective'], 'status': 'active', 'created_at': TS, 'evidence_ref': 'e'}], mission['objective'])
         if not stage('context', hits and mission['context_budget']['bootstrap'] == economy.context_plan(mission['complexity']['level'])['bootstrap'], hits): return stop('context')
         rec = {r['id']: r for r in a['readiness']}[iid]
-        bud = efficiency.plan_budget(mission['complexity']['level'], 100 - recs[0]['quota']['used_percent'])
+        left = providers.remaining_percent(recs[0], NOW)  # unit-aware: never reads a percentage out of a credit or request budget
+        bud = efficiency.plan_budget(mission['complexity']['level'], left if left is not None else 0)
         if not stage('readiness', rec['status'] == 'ready' and bud['admit'], {'readiness': rec['status'], 'budget': bud}): return stop('not ready or over budget')
         if not stage('planning', mission and not validate('mission', mission), validate('mission', mission)): return stop('invalid mission')
         route = providers.select(recs, mission['complexity']['level'], now=NOW, operator_authorized=operator_authorized)
@@ -102,7 +103,7 @@ def run(workdir=None, tamper_checkpoint=False, drop_gate=False, context=None, re
         ex = execution_for(mission, 'abcdef012345', ok=not drop_gate); errs = validate_execution_for_mission(mission, ex)
         if not stage('validation', not errs, errs): return stop('validation failed')
         ledger = home / 'ledger.jsonl'
-        efficiency.ledger_append(ledger, {'task_id': iid, 'agent_id': 'stand-in', 'provider': 'copilot', 'model': 'claude-haiku-5.5', 'reasoning': 'low',
+        efficiency.ledger_append(ledger, {'task_id': iid, 'agent_id': 'stand-in', 'provider': 'standin', 'model': 'claude-haiku-5.5', 'reasoning': 'low',
                                           'tokens_input': None, 'tokens_output': None, 'context_tokens': None, 'elapsed_seconds': None,
                                           'outcome': 'accepted', 'rework_cycles': 0, 'human_interventions': 0, 'origin': 'unknown'})
         agg = efficiency.aggregate(efficiency.ledger_load(ledger), 'task_id')[iid]

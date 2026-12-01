@@ -1,17 +1,17 @@
 [
   {
     "contract_version": "1.0",
-    "provider": "copilot",
+    "provider": "standin",
     "auth": {
       "state": "authenticated",
       "origin": "operator_observed",
-      "source_ref": "fixture:copilot:authentication",
+      "source_ref": "fixture:standin:authentication",
       "checked_at": "2026-01-01T00:00:00Z"
     },
     "availability": {
       "state": "usable",
       "origin": "operator_observed",
-      "source_ref": "fixture:copilot:eligible",
+      "source_ref": "fixture:standin:eligible",
       "checked_at": "2026-01-01T00:00:00Z",
       "valid_until": "2026-11-29T23:59:00Z"
     },
@@ -19,7 +19,7 @@
       "state": "usable",
       "used_percent": 25,
       "origin": "operator_observed",
-      "source_ref": "fixture:copilot:quota-headroom",
+      "source_ref": "fixture:standin:quota-headroom",
       "checked_at": "2026-01-01T00:00:00Z",
       "valid_until": "2026-11-29T23:59:00Z"
     },

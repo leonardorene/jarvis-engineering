@@ -75,7 +75,7 @@ class PlatformTests(unittest.TestCase):
             'no authorization context': (dict(context={'authorizations': {}, 'workspaces': {}, 'claims': [], 'available_gates': []}), 'discovery'),
             'missing required gate': (dict(drop_gate=True), 'validation'),
             'conservation without operator authorization': (dict(operator_authorized=False), 'routing'),
-            'provider quota inside reserve': (dict(registry_mod=lambda r: [dict(x, quota=dict(x['quota'], used_percent=95)) if x['provider'] == 'copilot' else x for x in r]), 'readiness'),
+            'provider quota inside reserve': (dict(registry_mod=lambda r: [dict(x, quota=dict(x['quota'], used_percent=95)) if x['provider'] == 'standin' else x for x in r]), 'readiness'),
         }
         for name, (kw, stage) in cases.items():
             r = e2e.run(**kw)

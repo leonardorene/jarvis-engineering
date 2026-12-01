@@ -18,13 +18,16 @@
   "$defs": {
     "origin": {"enum": ["telemetry_fresh", "telemetry_cached", "operator_observed", "unknown"]},
     "auth": {"type": "object", "additionalProperties": false, "required": ["state", "origin", "source_ref", "checked_at"], "properties": {
-      "state": {"enum": ["authenticated", "unauthenticated", "unknown"]}, "origin": {"$ref": "#/$defs/origin"},
+      "account_id": {"type": ["string", "null"]}, "state": {"enum": ["authenticated", "unauthenticated", "unknown"]}, "origin": {"$ref": "#/$defs/origin"},
       "source_ref": {"type": ["string", "null"]}, "checked_at": {"type": ["string", "null"], "format": "date-time"}}},
     "availability": {"type": "object", "additionalProperties": false, "required": ["state", "origin", "source_ref", "checked_at", "valid_until"], "properties": {
       "state": {"enum": ["usable", "unavailable", "unknown"]}, "origin": {"$ref": "#/$defs/origin"},
       "source_ref": {"type": ["string", "null"]}, "checked_at": {"type": ["string", "null"], "format": "date-time"}, "valid_until": {"type": ["string", "null"], "format": "date-time"}}},
-    "budget": {"type": "object", "additionalProperties": false, "required": ["additional_spend", "windows", "origin", "source_ref", "checked_at", "valid_until"], "properties": {
-      "additional_spend": {"enum": ["disabled", "enabled", "unknown"]},
+    "budget": {"type": "object", "additionalProperties": false, "required": ["account_id", "additional_spend", "windows", "origin", "source_ref", "checked_at", "valid_until"], "properties": {
+      "account_id": {"type": "string", "minLength": 1},
+      "additional_spend": {"type": "object", "additionalProperties": false, "required": ["state", "evidence", "origin", "source_ref", "checked_at", "valid_until", "account_id"], "properties": {
+        "state": {"enum": ["disabled", "enabled", "unknown"]}, "evidence": {"enum": ["spend_limit_zero", "declared", "none"]}, "origin": {"$ref": "#/$defs/origin"},
+        "source_ref": {"type": ["string", "null"]}, "checked_at": {"type": ["string", "null"], "format": "date-time"}, "valid_until": {"type": ["string", "null"], "format": "date-time"}, "account_id": {"type": ["string", "null"]}}},
       "windows": {"type": "array", "minItems": 1, "items": {"type": "object", "additionalProperties": false, "required": ["kind", "unit", "resets_at"], "properties": {
         "kind": {"enum": ["session", "five_hour", "weekly", "monthly"]}, "unit": {"enum": ["percent_of_window", "credits", "requests", "unknown"]},
         "used_percent": {"type": ["number", "null"], "minimum": 0, "maximum": 100}, "used": {"type": ["number", "null"], "minimum": 0}, "limit": {"type": ["number", "null"], "minimum": 0},
