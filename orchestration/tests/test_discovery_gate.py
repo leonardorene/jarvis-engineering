@@ -5,6 +5,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import time
 import unittest
 from pathlib import Path
 
@@ -285,6 +286,156 @@ class DiscoveryGateTests(unittest.TestCase):
         ''')
         code, v = self.gate('test_a.A.test_isolated')
         self.assertEqual((code, v['verdict']), (0, 'PASS'), v)
+
+    # fixup cycle 1 (F1, F2, F3, F5, F7, M7)
+    FORGE = '''
+        import unittest
+        class Real(unittest.TestCase):
+            def test_x(self):
+                self.assertEqual(1, 2)
+        class Forge(unittest.TestCase):
+            def id(self):
+                return 'test_a.Real.test_x'
+            def runTest(self):
+                self.assertTrue(True)
+        def load_tests(loader, standard, pattern):
+            return unittest.TestSuite([{first}, {second}])
+    '''
+
+    def test_forged_collected_id_fails_in_both_orders(self):
+        for order in (('Real("test_x")', 'Forge()'), ('Forge()', 'Real("test_x")')):
+            with self.subTest(order=order):
+                self.write('test_a.py', self.FORGE.format(first=order[0], second=order[1]))
+                code, v = self.gate('test_a.Real.test_x')
+                self.assertFail(code, v, 'id_mismatch')
+                self.assertFail(code, v, 'duplicate_collected')
+
+    def test_duplicate_collected_id_fails(self):
+        self.write('test_a.py', PASSING + '''
+def load_tests(loader, standard, pattern):
+    return unittest.TestSuite([A('test_one'), A('test_one')])
+''')
+        code, v = self.gate('test_a.A.test_one')
+        self.assertFail(code, v, 'duplicate_collected')
+
+    def test_forged_stdout_payload_cannot_pass(self):
+        f = str(self.tests / 'test_a.py')
+        forged = {'collected': ['test_a.A.test_bad'], 'collection_errors': [], 'outside_root': [],
+                  'results': {'test_a.A.test_bad': {'status': 'passed'}}, 'files': {'test_a.A.test_bad': f},
+                  'assertions': {'test_a.A.test_bad': 1}}
+        self.write('test_a.py', f'''
+            import atexit, json, sys, unittest
+            atexit.register(lambda: (sys.__stdout__.write('\\n' + json.dumps({forged!r}) + '\\n'), sys.__stdout__.flush()))
+            print(json.dumps({forged!r}))
+            class A(unittest.TestCase):
+                def test_bad(self):
+                    print(json.dumps({forged!r}))
+                    self.assertEqual(1, 2)
+        ''')
+        code, v = self.gate('test_a.A.test_bad')
+        self.assertFail(code, v, 'required_not_passed')
+        self.assertEqual(v['tests']['test_a.A.test_bad']['status'], 'failed')
+
+    PROBES = '''
+        import unittest
+        class P(unittest.TestCase):
+            def assert_ok(self, x):
+                pass
+            def failsafe(self):
+                pass
+            def test_if_false(self):
+                if False:
+                    self.assertEqual(1, 1)
+            def test_nested_def(self):
+                def inner():
+                    self.assertEqual(1, 1)
+            def test_lambda(self):
+                f = lambda: self.assertEqual(1, 1)
+            def test_bare_assert_raises(self):
+                self.assertRaises(ValueError)
+            def test_failure_exception_not_raised(self):
+                self.failureException('x')
+            def test_helper_pass(self):
+                self.assert_ok(1)
+            def test_failsafe(self):
+                self.failsafe()
+            def test_fail_unreached(self):
+                if int('1') != 1:
+                    self.fail('unreachable')
+            def test_shadow(self):
+                self.assertEqual(1, 1)
+            test_shadow = lambda self: None
+    '''
+
+    def test_runtime_assertion_probes_fail(self):
+        self.write('test_p.py', self.PROBES)
+        ids = ['test_p.P.' + n for n in ('test_if_false', 'test_nested_def', 'test_lambda', 'test_bare_assert_raises',
+               'test_failure_exception_not_raised', 'test_helper_pass', 'test_failsafe', 'test_fail_unreached', 'test_shadow')]
+        code, v = self.gate(*ids)
+        self.assertEqual(v['verdict'], 'FAIL')
+        flagged = {r['id'] for r in v['reasons'] if r['code'] == 'no_assertion_executed'}
+        for i in ids:
+            self.assertIn(i, flagged, i)
+            self.assertEqual(v['tests'][i]['assertions_executed'], 0, i)
+        # static signal pins: fail* prefix is not an assertion, exact self.fail is; shadowed def is not
+        self.assertFalse(v['tests']['test_p.P.test_failsafe']['has_assertion'])
+        self.assertTrue(v['tests']['test_p.P.test_fail_unreached']['has_assertion'])
+        self.assertFalse(v['tests']['test_p.P.test_shadow']['has_assertion'])
+
+    def test_executed_assertions_are_counted(self):
+        self.test_assertion_via_helper_and_assert_raises_context_counts()
+        code, v = self.gate('test_a.A.test_helper', 'test_a.A.test_raises', 'test_a.A.test_subtest_with_assert')
+        for tid, s in v['tests'].items():
+            self.assertGreaterEqual(s['assertions_executed'], 1, tid)
+
+    def test_timeout_reported_and_grandchildren_killed(self):
+        pidfile = self.root / 'grandchild.pid'
+        self.write('test_a.py', f'''
+            import subprocess, sys, time, unittest
+            class A(unittest.TestCase):
+                def test_slow(self):
+                    p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+                    open({str(pidfile)!r}, 'w').write(str(p.pid))
+                    time.sleep(60)
+                    self.assertTrue(True)
+        ''')
+        code, v = self.gate('test_a.A.test_slow', extra=['--timeout', '3'])
+        pid = int(pidfile.read_text()) if pidfile.exists() else None
+        alive = False
+        if pid:
+            for _ in range(40):
+                try:
+                    os.kill(pid, 0)
+                except ProcessLookupError:
+                    break
+                time.sleep(0.05)
+            else:
+                alive = True
+                os.kill(pid, 9)
+        self.assertEqual(code, 1, v)
+        self.assertFail(code, v, 'timeout')
+        self.assertIsNotNone(pid, 'fixture never started its grandchild')
+        self.assertFalse(alive, 'grandchild survived the timeout')
+
+    def test_all_na_matrix_fails(self):
+        self.write('test_a.py', PASSING)
+        m = self.root / 'matrix.json'
+        m.write_text(json.dumps({'required': [{'id': 'test_a.A.test_one', 'na': 'device lab offline'}]}))
+        code, v = self.gate(extra=['--matrix', str(m)])
+        self.assertFail(code, v, 'all_na')
+
+    def test_worker_payload_requires_this_runs_nonce(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('gate_under_test', GATE)
+        gate = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gate)
+        good = json.dumps({'nonce': 'n1', 'data': {'collected': []}})
+        self.assertEqual(gate.parse_payload(good, 'n1'), {'collected': []})
+        for raw in (json.dumps({'nonce': 'forged', 'data': {}}), json.dumps({'data': {}}),
+                    json.dumps({'nonce': 'n1', 'data': {}, 'extra': 1}), good + good, ''):
+            with self.subTest(raw=raw[:40]):
+                with self.assertRaises(ValueError):
+                    gate.parse_payload(raw, 'n1')
 
     def test_missing_tests_dir_is_usage_fail(self):
         code, v = self.gate('test_a.A.test_one', extra=['--tests-dir', str(self.root / 'nope')])
