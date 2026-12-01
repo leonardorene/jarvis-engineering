@@ -255,12 +255,32 @@ def _window_left(w):
     return 100 - w['used_percent'] if w['unit'] == 'percent_of_window' else 100 * (w['limit'] - w['used']) / w['limit']
 
 
+SAMPLE = 'provider sample'  # prefix of every reason raised by `sample_problems`
+
+
+def sample_problems(obs, now):
+    """Late telemetry (J02a G-BI3). An observation that carries the provider sample instant `sampled_at` is aged from it, never from the
+    fetch instant `checked_at`: a cached reading re-presented with a newer `checked_at` keeps its original age. Fail-closed when the sample
+    time is not an aware ISO string, lies in the future, is older than `observation_max_age_seconds` (exactly the limit is still fresh,
+    same boundary as `checked_at`) or postdates its own fetch. Observations without `sampled_at` (v1.0.1) return no problem."""
+    if not isinstance(obs, dict) or 'sampled_at' not in obs: return []
+    sampled, checked = _aware(obs['sampled_at']), _aware(obs.get('checked_at'))
+    if sampled is None: return [f'{SAMPLE} time missing, naive or malformed']
+    why = []
+    if sampled > now: why.append(f'{SAMPLE} time is in the future')
+    elif (now - sampled).total_seconds() > POLICY['observation_max_age_seconds']: why.append(f'{SAMPLE} older than the policy maximum age')
+    if checked is None or sampled > checked: why.append(f'{SAMPLE} postdates its fetch instant or the fetch instant is unknown')
+    return why
+
+
 def quota_view(rec, now):
     """Quota-shaped view used by every gate. Legacy records return their own `quota` object untouched. A record with a native budget is
     fail-closed by construction: it is usable only when no reason is found and every required window was evaluated and affirmed.
     Reasons: structure, unknown or unverified unit, observation older than the policy age, renewed window, remaining budget inside the
     20% reserve, or additional paid spend not discarded by fresh evidence. Percent-native providers also keep the legacy quota rules."""
-    if 'budget' not in rec: return rec['quota']
+    if 'budget' not in rec:
+        late = sample_problems(rec['quota'], now)
+        return {**rec['quota'], 'state': 'unknown', 'reasons': late} if late else rec['quota']
     b = rec['budget']
     if not isinstance(b, dict): return {'state': 'unknown', 'used_percent': None, 'origin': 'unknown', 'source_ref': None, 'checked_at': None, 'valid_until': None, 'reasons': ['budget block malformed']}
     view = {'state': 'unknown', 'used_percent': None, 'origin': b.get('origin'), 'source_ref': b.get('source_ref'), 'checked_at': b.get('checked_at'),
@@ -269,6 +289,7 @@ def quota_view(rec, now):
     try:
         problems = budget_problems(rec)
         if problems: why += problems; return view
+        why += sample_problems(b, now) + sample_problems(rec['quota'], now)
         checked = _aware(b['checked_at'])
         if checked > now or (now - checked).total_seconds() > POLICY['observation_max_age_seconds']: why.append('observation older than the policy maximum age or from the future')
         spend = b['additional_spend']
@@ -299,6 +320,7 @@ def remaining_percent(rec, now=None):
     now = now or datetime.now(timezone.utc)
     try:
         left = []
+        if any(r.startswith(SAMPLE) for r in quota_view(rec, now).get('reasons') or ()): return None
         if 'budget' not in rec or POLICY['native_units'].get(provider_identity(rec['provider'])) == 'percent_of_window':
             q = rec['quota']
             if q['state'] == 'exhausted': return 0.0
@@ -360,7 +382,7 @@ def _usable(rec, origins, now):
     for name, s in checks:
         if s['state'] == 'unknown' or effective_origin(s, now) not in origins: why.append(f'{name}: origin not accepted')
     if rec['availability']['state'] != 'usable': why.append('availability: not usable')
-    if native: why += ['budget: ' + r for r in q['reasons']]
+    why += [('budget: ' if native else 'quota: ') + r for r in q.get('reasons') or ()]
     lq = rec['quota']
     if legacy and (lq['state'] != 'usable' or not _num(lq['used_percent']) or not 0 <= lq['used_percent'] <= 100 - POLICY['reserve_percent']):
         why.append('quota: exhausted or inside the operational reserve')

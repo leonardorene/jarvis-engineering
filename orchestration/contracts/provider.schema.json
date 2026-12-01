@@ -32,9 +32,11 @@
         "kind": {"enum": ["session", "five_hour", "weekly", "monthly"]}, "unit": {"enum": ["percent_of_window", "credits", "requests", "unknown"]},
         "used_percent": {"type": ["number", "null"], "minimum": 0, "maximum": 100}, "used": {"type": ["number", "null"], "minimum": 0}, "limit": {"type": ["number", "null"], "minimum": 0},
         "resets_at": {"type": ["string", "null"], "format": "date-time"}}}},
-      "origin": {"$ref": "#/$defs/origin"}, "source_ref": {"type": ["string", "null"]}, "checked_at": {"type": ["string", "null"], "format": "date-time"}, "valid_until": {"type": ["string", "null"], "format": "date-time"}}},
+      "origin": {"$ref": "#/$defs/origin"}, "source_ref": {"type": ["string", "null"]}, "checked_at": {"type": ["string", "null"], "format": "date-time"}, "valid_until": {"type": ["string", "null"], "format": "date-time"},
+      "sampled_at": {"type": "string", "format": "date-time"}}},
     "quota": {"type": "object", "additionalProperties": false, "required": ["state", "used_percent", "origin", "source_ref", "checked_at", "valid_until"], "properties": {
       "state": {"enum": ["usable", "exhausted", "unknown"]}, "used_percent": {"type": ["number", "null"], "minimum": 0, "maximum": 100},
-      "origin": {"$ref": "#/$defs/origin"}, "source_ref": {"type": ["string", "null"]}, "checked_at": {"type": ["string", "null"], "format": "date-time"}, "valid_until": {"type": ["string", "null"], "format": "date-time"}}}
+      "origin": {"$ref": "#/$defs/origin"}, "source_ref": {"type": ["string", "null"]}, "checked_at": {"type": ["string", "null"], "format": "date-time"}, "valid_until": {"type": ["string", "null"], "format": "date-time"},
+      "sampled_at": {"type": "string", "format": "date-time"}}}
   }
 }
