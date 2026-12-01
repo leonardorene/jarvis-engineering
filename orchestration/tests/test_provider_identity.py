@@ -41,7 +41,7 @@ class IdentityResolution(unittest.TestCase):
 
 class AliasesCannotBypassPolicy(Base):
     def test_legacy_copilot_aliases_are_blocked_on_every_path(self):
-        POLICY.update(self.saved); POLICY['native_units']['copilot'] = 'unverified'
+        POLICY.update(copy.deepcopy(self.saved)); POLICY['native_units']['copilot'] = 'unverified'
         for name in COPILOT_NAMES:
             with self.subTest(name=name):
                 r = fresh(name); self.assertEqual(paths(r), {'select': 'defer', 'admission': 'defer'})
@@ -52,7 +52,7 @@ class AliasesCannotBypassPolicy(Base):
                 self.assertEqual(select([r], 'low', NOW, operator_authorized=True)['decision'], 'defer')
 
     def test_native_copilot_aliases_follow_the_same_unit_policy(self):
-        POLICY.update(self.saved); POLICY['native_units']['copilot'] = 'unverified'
+        POLICY.update(copy.deepcopy(self.saved)); POLICY['native_units']['copilot'] = 'unverified'
         for name in COPILOT_NAMES:
             with self.subTest(name=name):
                 r = rec('copilot', 'credits'); r['provider'] = name

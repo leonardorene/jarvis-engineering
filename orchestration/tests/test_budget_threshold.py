@@ -27,6 +27,8 @@ class ThresholdTests(unittest.TestCase):
     def test_largest_positive_delta_per_window(self):
         p = budget_threshold(10, 1, {'five_hour': [1, 2, 6, 7], 'weekly': [30, 20, 23]})  # reset 30->20 is not a jump
         self.assertEqual(budget_threshold(10, 1, {'five_hour': [30, 20]})['jump_margin'], 2)  # only a reset observed: default margin
+        self.assertEqual(budget_threshold(10, 1, {'five_hour': [10, 10.1]})['jump_margin'], 2)  # a tiny rise never lowers the margin
+        self.assertEqual(budget_threshold(10, 1, {'five_hour': [10, 11]})['jump_margin'], 2)
         self.assertEqual(p['jump_margin'], 4); self.assertEqual(p['threshold'], 5); self.assertTrue(p['viable'])
 
     def test_boundary_exactly_at_threshold(self):
@@ -36,7 +38,7 @@ class ThresholdTests(unittest.TestCase):
 
     def test_invalid_input_fails_closed(self):
         for args in ((float('nan'), 1), (10, float('inf')), (-1, 0), (10, -1), ('10', 1), (True, 1), (10, 1, {'five_hour': [1, float('nan')]}),
-                     (10, 1, {'five_hour': [1, 101]}), (10, 1, {'five_hour': [-1, 2]}), (10, 1, {'five_hour': 'x'}), (10, 1, [1, 2]), (10, 1, None, -1)):
+                     (10, 1, {'five_hour': [1, 101]}), (10, 1, {'five_hour': [-1, 2]}), (10, 1, {'five_hour': 'x'}), (10, 1, [1, 2])):
             p = budget_threshold(*args)
             self.assertEqual((p['viable'], p['mode'], p['reason']), (False, 'closing_only', 'invalid input'), args)
 
@@ -61,9 +63,44 @@ class CheckTests(unittest.TestCase):
         r = budget_check(self.plan(), [{'five_hour': 10, 'weekly': 40}, {'five_hour': 13, 'weekly': 40}])
         self.assertEqual(r['decision'], 'close'); self.assertIn('jump', r['reason'])
 
-    def test_dominant_weekly_defers(self):
-        r = budget_check(self.plan(), [{'five_hour': 10, 'weekly': 77}, {'five_hour': 11, 'weekly': 78}])  # weekly headroom 2 < 4 left
-        self.assertEqual(r['decision'], 'defer'); self.assertIn('weekly', r['reason'])
+    def test_reviewer_repros_close_near_account_reserve(self):  # F-A: less than margin + closing reserve left before the 20% reserve
+        for readings in ([{'five_hour': 79.5, 'weekly': 79.5}, {'five_hour': 79.5, 'weekly': 79.5}],
+                         [{'five_hour': 77, 'weekly': 77}, {'five_hour': 78, 'weekly': 78}],
+                         [{'five_hour': 77, 'weekly': 10}, {'five_hour': 79, 'weekly': 10}],
+                         [{'five_hour': 78, 'weekly': 10}, {'five_hour': 79.9, 'weekly': 10}]):
+            self.assertEqual(budget_check(self.plan(), readings)['decision'], 'close', readings)
+
+    def test_closing_room_rule_on_each_window_with_boundary(self):  # margin 2 + closing reserve 1 = 3 p.p. of headroom required
+        for w, other in (('five_hour', 'weekly'), ('weekly', 'five_hour')):
+            ok = budget_check(self.plan(), [{w: 77, other: 10}, {w: 77, other: 12}])  # headroom exactly 3, spent 2: room left 3
+            self.assertEqual(ok['decision'], 'continue', w)
+            r = budget_check(self.plan(), [{w: 77.1, other: 10}, {w: 77.1, other: 12}])
+            self.assertEqual(r['decision'], 'close', w); self.assertIn(w, r['reason'])
+
+    def test_window_binding_before_threshold_on_each_window(self):  # headroom < threshold - spent
+        for w, other in (('five_hour', 'weekly'), ('weekly', 'five_hour')):
+            self.assertEqual(budget_check(self.plan(), [{w: 75, other: 10}, {w: 75, other: 10}])['decision'], 'continue', w)  # 5 == 5 - 0
+            r = budget_check(self.plan(), [{w: 76, other: 10}, {w: 76, other: 10}])  # 4 < 5, but >= 3
+            self.assertEqual(r['decision'], 'defer', w); self.assertIn(w, r['reason'])
+
+    def test_reset_never_masks_a_breach_on_the_other_window(self):  # F-B
+        self.assertEqual(budget_check(self.plan(), [{'five_hour': 30, 'weekly': 40}, {'five_hour': 2, 'weekly': 50}])['decision'], 'close')
+        self.assertEqual(budget_check(self.plan(), [{'five_hour': 30, 'weekly': 85}, {'five_hour': 2, 'weekly': 85}])['decision'], 'close')
+        self.assertEqual(budget_check(self.plan(), [{'five_hour': 30, 'weekly': 78}, {'five_hour': 2, 'weekly': 78}])['decision'], 'close')
+        self.assertEqual(budget_check(self.plan(), [{'weekly': 30, 'five_hour': 40}, {'weekly': 2, 'five_hour': 50}])['decision'], 'close')
+
+    def test_forged_or_inconsistent_plan_closes(self):  # F-C
+        good = self.plan(); readings = [{'five_hour': 10, 'weekly': 40}, {'five_hour': 60, 'weekly': 40}]
+        forged = [{'viable': True, 'threshold': 1000, 'jump_margin': 100, 'cap': 3},
+                  {**good, 'threshold': 1000, 'jump_margin': 100, 'cap': 3}, {**good, 'threshold': 6},
+                  {**good, 'jump_margin': 1, 'threshold': 6}, {**good, 'cap': 4, 'threshold': 1, 'jump_margin': 1, 'closing_reserve': 2},
+                  {**good, 'cap': 10, 'closing_reserve': -2, 'threshold': 10}, {**good, 'cap': 0, 'closing_reserve': 0, 'jump_margin': 2, 'threshold': -2},
+                  {**good, 'closing_reserve': None}, {**good, 'mode': 'closing_only'}]
+        for plan in forged:
+            r = budget_check(plan, [{'five_hour': 10, 'weekly': 40}, {'five_hour': 11, 'weekly': 40}])
+            self.assertEqual((r['decision'], r['reason']), ('close', 'invalid plan'), plan)
+        self.assertEqual(budget_check({**good, 'viable': True, 'threshold': 1000, 'jump_margin': 100, 'cap': 3}, readings)['decision'], 'close')
+        self.assertEqual(budget_check(good, [{'five_hour': 10, 'weekly': 40}, {'five_hour': 11, 'weekly': 40}])['decision'], 'continue')
 
     def test_account_reserve_reached_closes(self):
         r = budget_check(self.plan(), [{'five_hour': 78, 'weekly': 10}, {'five_hour': 80, 'weekly': 10}])
@@ -78,10 +115,14 @@ class CheckTests(unittest.TestCase):
         self.assertEqual(budget_check(None, [{'five_hour': 1, 'weekly': 1}])['decision'], 'close')
 
     def test_plan_marked_not_viable_closes_even_with_room(self):
-        plan = {**self.plan(), 'viable': False}
+        plan = {**self.plan(), 'viable': False, 'mode': 'closing_only'}
         self.assertEqual(budget_check(plan, [{'five_hour': 10, 'weekly': 40}, {'five_hour': 11, 'weekly': 40}])['decision'], 'close')
         for k in ('threshold', 'jump_margin', 'cap'):
             self.assertEqual(budget_check({**self.plan(), k: None}, [{'five_hour': 10, 'weekly': 40}])['decision'], 'close', k)
+        self.assertEqual(budget_check({**self.plan(), 'viable': False}, [{'five_hour': 10, 'weekly': 40}])['reason'], 'invalid plan')  # viable flag vs threshold
+        closing = budget_threshold(3, 1, None)  # consistent non-viable plan: closes even when the readings would otherwise defer
+        for readings in ([], [{'five_hour': 30, 'weekly': 40}, {'five_hour': 2, 'weekly': 40}]):
+            self.assertEqual(budget_check(closing, readings), {'decision': 'close', 'reason': 'plan not viable: closing-only mode', 'spent': None})
 
 
 if __name__ == '__main__': unittest.main()

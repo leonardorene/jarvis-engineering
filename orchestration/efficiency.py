@@ -118,60 +118,71 @@ def flag_issues(rows):
 
 
 # ---- Budget Planner -------------------------------------------------------------------------------------------------
-DEFAULT_JUMP_MARGIN = 2  # p.p.; policy default jump margin when no window has two consecutive samples (J02a G-BI2)
+DEFAULT_JUMP_MARGIN = 2  # p.p.; floor of the jump margin (policy: conservative margins, J02a G-BI2)
 BUDGET_WINDOWS = ('five_hour', 'weekly')
 
 
 def _pp(v): return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
 
 
-def budget_threshold(cap, closing_reserve, samples=None, default_jump=DEFAULT_JUMP_MARGIN):
+def budget_threshold(cap, closing_reserve, samples=None):
     """Stop threshold for one increment, in percentage points of the shared window: `cap - closing_reserve - jump_margin`, where
-    jump_margin is the largest positive delta between consecutive samples of the same window (`samples`: {window: [used_percent, ...]}
-    oldest first), or `default_jump` when no window has a positive delta between two samples. The work phase is admissible only when the
-    threshold is strictly positive: zero headroom (e.g. cap 3, reserve 1, observed jump 2) is NOT viable as measured and the increment runs
-    in closing-only (documentary) mode. Invalid input fails closed the same way. Pure and deterministic."""
+    jump_margin = max(largest positive delta between consecutive samples of the same window, DEFAULT_JUMP_MARGIN) (`samples`:
+    {window: [used_percent, ...]} oldest first). The margin is conservative: a small observed rise never lowers it below the default.
+    The work phase is admissible only when the threshold is strictly positive: zero headroom (e.g. cap 3, reserve 1, jump 2) is NOT
+    viable as measured and the increment runs in closing-only (documentary) mode. Invalid input fails closed the same way. Pure."""
     def verdict(viable, reason, margin=None, threshold=None):
         return {'viable': viable, 'mode': 'work' if viable else 'closing_only', 'reason': reason, 'cap': cap,
                 'closing_reserve': closing_reserve, 'jump_margin': margin, 'threshold': threshold}
-    if not (_pp(cap) and _pp(closing_reserve) and _pp(default_jump)) or cap < 0 or closing_reserve < 0 or default_jump < 0:
-        return verdict(False, 'invalid input')
+    if not (_pp(cap) and _pp(closing_reserve)) or cap < 0 or closing_reserve < 0: return verdict(False, 'invalid input')
     if samples is None: samples = {}
     if not isinstance(samples, dict): return verdict(False, 'invalid input')
     deltas = []
     for seq in samples.values():
         if not isinstance(seq, (list, tuple)) or any(not _pp(v) or not 0 <= v <= 100 for v in seq): return verdict(False, 'invalid input')
         deltas += [b - a for a, b in zip(seq, seq[1:]) if b > a]
-    margin = max(deltas) if deltas else default_jump
+    margin = max(deltas + [DEFAULT_JUMP_MARGIN])
     threshold = cap - closing_reserve - margin
     if threshold <= 0: return verdict(False, 'no measurable headroom', margin, threshold)
     return verdict(True, 'headroom above closing reserve and jump margin', margin, threshold)
 
 
+def _plan_ok(plan):
+    """A plan is trusted only when it is exactly what `budget_threshold` would produce for its own cap, reserve and margin."""
+    if not isinstance(plan, dict) or not all(_pp(plan.get(k)) for k in ('cap', 'closing_reserve', 'jump_margin', 'threshold')): return False
+    cap, res, margin, thr = plan['cap'], plan['closing_reserve'], plan['jump_margin'], plan['threshold']
+    viable = thr > 0
+    # thr <= cap is implied by res >= 0, margin >= DEFAULT_JUMP_MARGIN and the equality, so it is not a separate guard
+    return (res >= 0 and margin >= DEFAULT_JUMP_MARGIN and abs(thr - (cap - res - margin)) <= 1e-9
+            and plan.get('viable') is viable and plan.get('mode') == ('work' if viable else 'closing_only'))
+
+
 def budget_check(plan, readings, reserve=None):
     """In-flight stop decision for a plan from `budget_threshold`. `readings`: [{'five_hour': used, 'weekly': used}, ...] oldest first,
     readings[0] being the baseline at the start of the increment. Returns 'continue', 'defer' or 'close', checked in this order:
-    not viable or invalid plan -> close; missing/invalid reading -> defer; a window going down (reset) -> defer, the baseline no longer
-    measures this work; a consecutive delta above the plan's jump margin -> close (sudden jump); a window at the 20% account reserve
-    -> close; weekly headroom to the account reserve below the plan's remaining work budget and below the five-hour headroom -> defer
-    (weekly window dominant); spent (largest per-window rise since the baseline) at the threshold -> close (the threshold never exceeds the cap)."""
+    plan forged or inconsistent -> close ('invalid plan'); plan not viable -> close; missing/invalid reading -> defer; then on EVERY
+    window, before any reset is considered: a consecutive rise above the jump margin -> close (sudden jump); headroom to the 20% account
+    reserve below jump_margin + closing_reserve -> close (the next jump could cross the reserve before closing); then a window going
+    down (reset) -> defer, the baseline no longer measures this work; spent (largest per-window rise since the baseline) at the
+    threshold -> close (the threshold never exceeds the cap); headroom of any window below threshold - spent -> defer (that window,
+    not the cap, binds before the stop threshold)."""
     reserve = RESERVE if reserve is None else reserve
     def out(decision, reason, spent=None): return {'decision': decision, 'reason': reason, 'spent': spent}
-    if not isinstance(plan, dict) or plan.get('viable') is not True or not _pp(plan.get('threshold')) or not _pp(plan.get('jump_margin')) or not _pp(plan.get('cap')):
-        return out('close', 'plan not viable: closing-only mode')
+    if not _plan_ok(plan): return out('close', 'invalid plan')
+    if plan['viable'] is not True: return out('close', 'plan not viable: closing-only mode')
     if not isinstance(readings, (list, tuple)) or not readings or any(
             not isinstance(r, dict) or any(not _pp(r.get(w)) or not 0 <= r[w] <= 100 for w in BUDGET_WINDOWS) for r in readings):
         return out('defer', 'reading incomplete or invalid')
-    for w in BUDGET_WINDOWS:
-        for a, b in zip(readings, readings[1:]):
-            if b[w] < a[w]: return out('defer', f'{w} window reset since the baseline')
-            if b[w] - a[w] > plan['jump_margin']: return out('close', f'{w} sudden jump above the margin')
-    spent = max(readings[-1][w] - readings[0][w] for w in BUDGET_WINDOWS)
     headroom = {w: 100 - reserve - readings[-1][w] for w in BUDGET_WINDOWS}
-    if min(headroom.values()) <= 0: return out('close', 'account reserve reached', spent)
+    for w in BUDGET_WINDOWS:
+        if any(b[w] - a[w] > plan['jump_margin'] for a, b in zip(readings, readings[1:])): return out('close', f'{w} sudden jump above the margin')
+        if headroom[w] < plan['jump_margin'] + plan['closing_reserve']: return out('close', f'{w} closing room to the account reserve exhausted')
+    for w in BUDGET_WINDOWS:
+        if any(b[w] < a[w] for a, b in zip(readings, readings[1:])): return out('defer', f'{w} window reset since the baseline')
+    spent = max(readings[-1][w] - readings[0][w] for w in BUDGET_WINDOWS)
     if spent >= plan['threshold']: return out('close', 'stop threshold reached', spent)
-    if headroom['weekly'] < plan['threshold'] - spent and headroom['weekly'] < headroom['five_hour']:
-        return out('defer', 'weekly window dominant', spent)
+    for w in BUDGET_WINDOWS:
+        if headroom[w] < plan['threshold'] - spent: return out('defer', f'{w} window binds before the stop threshold', spent)
     return out('continue', 'below stop threshold', spent)
 
 

@@ -256,6 +256,7 @@ def _window_left(w):
 
 
 SAMPLE = 'provider sample'  # prefix of every reason raised by `sample_problems`
+RESERVE_REASON = 'inside the operational reserve'  # the only native reason under which remaining_percent still reports a number
 
 
 def sample_problems(obs, now):
@@ -305,7 +306,7 @@ def quota_view(rec, now):
             evaluated += 1
             left = _window_left(w)
             if left < POLICY['reserve_percent']:  # same boundary as the legacy quota: exactly the reserve left still preserves it
-                why.append(f"{w['kind']}: remaining {w['unit']} inside the operational reserve"); exhausted = exhausted or left <= 0
+                why.append(f"{w['kind']}: remaining {w['unit']} {RESERVE_REASON}"); exhausted = exhausted or left <= 0
         if evaluated != len(POLICY['native_windows'][provider_identity(rec['provider'])]) and not why: why.append('required windows were not all evaluated')
         if exhausted: view['state'] = 'exhausted'
     except (KeyError, TypeError, ValueError, OverflowError, AttributeError, ZeroDivisionError):
@@ -320,7 +321,9 @@ def remaining_percent(rec, now=None):
     now = now or datetime.now(timezone.utc)
     try:
         left = []
-        if any(r.startswith(SAMPLE) for r in quota_view(rec, now).get('reasons') or ()): return None
+        reasons = quota_view(rec, now).get('reasons') or ()
+        if any(r.startswith(SAMPLE) for r in reasons): return None
+        if 'budget' in rec and any(not r.endswith(RESERVE_REASON) for r in reasons): return None  # stale, renewed, paid spend, malformed
         if 'budget' not in rec or POLICY['native_units'].get(provider_identity(rec['provider'])) == 'percent_of_window':
             q = rec['quota']
             if q['state'] == 'exhausted': return 0.0

@@ -66,7 +66,7 @@ class Base(unittest.TestCase):
         self.saved = copy.deepcopy({k: POLICY[k] for k in ('native_units', 'native_windows', 'native_budget_required')})
         POLICY['native_units'].update(copilot='credits', claude='percent_of_window', codex='percent_of_window')  # copilot=credits: test-only
 
-    def tearDown(self): POLICY.update(self.saved)
+    def tearDown(self): POLICY.update(copy.deepcopy(self.saved))
 
     def blocked(self, r, structural=False, msg=''):
         self.assertEqual(paths(r), {'select': 'defer', 'admission': 'defer'}, msg)
@@ -155,7 +155,7 @@ class LegacyProtectionInvariants(Base):
 
 class CopilotBlockInvariants(Base):
     def test_shipped_policy_blocks_copilot_on_every_path(self):
-        POLICY.update(self.saved)
+        POLICY.update(copy.deepcopy(self.saved))
         shipped = POLICY['native_units']['copilot']; self.assertEqual(shipped, 'unverified')
         self.assertIn('copilot', POLICY['native_budget_required'])
         self.blocked(fresh('copilot'))  # legacy percent path
@@ -166,7 +166,7 @@ class CopilotBlockInvariants(Base):
         self.assertIn('native budget required', ' '.join(providers._usable(fresh('copilot'), ('telemetry_fresh',), NOW)))
 
     def test_legacy_copilot_blocked_even_with_operator_authorization(self):
-        POLICY.update(self.saved); r = fresh('copilot')
+        POLICY.update(copy.deepcopy(self.saved)); r = fresh('copilot')
         for key in ('availability', 'quota'): r[key]['origin'] = 'operator_observed'
         self.assertEqual(select([r], 'low', NOW, operator_authorized=True)['decision'], 'defer')
 
@@ -282,17 +282,17 @@ class FailClosedConstruction(Base):
 
 
 class ConsumerInvariants(Base):
-    def test_remaining_percent_is_unit_aware(self):
-        self.assertEqual(remaining_percent(fresh('codex', used=30)), 70)
-        self.assertEqual(remaining_percent(rec(used=250)), 75)
-        self.assertEqual(remaining_percent(rec('claude', used=10)), 90)
-        r = rec('claude', used=10); r['budget']['windows'][1]['used_percent'] = 60; self.assertEqual(remaining_percent(r), 40)
-        r = fresh('codex'); r['quota'].update(state='exhausted', used_percent=None); self.assertEqual(remaining_percent(r), 0)
+    def test_remaining_percent_is_unit_aware(self):  # pinned to NOW: a native budget read at the wall clock is stale and yields None (J02a F-D)
+        self.assertEqual(remaining_percent(fresh('codex', used=30), NOW), 70)
+        self.assertEqual(remaining_percent(rec(used=250), NOW), 75)
+        self.assertEqual(remaining_percent(rec('claude', used=10), NOW), 90)
+        r = rec('claude', used=10); r['budget']['windows'][1]['used_percent'] = 60; self.assertEqual(remaining_percent(r, NOW), 40)
+        r = fresh('codex'); r['quota'].update(state='exhausted', used_percent=None); self.assertEqual(remaining_percent(r, NOW), 0)
         for bad in (math.nan, math.inf, True, '5'):
-            r = rec(); r['budget']['windows'][0]['used'] = bad; self.assertIsNone(remaining_percent(r))
-        r = rec(); r['budget']['windows'] = []; self.assertIsNone(remaining_percent(r))
-        r = fresh('codex'); r['quota']['used_percent'] = None; self.assertIsNone(remaining_percent(r))
-        r = rec(); r['quota'].update(state='usable', used_percent=10); self.assertIsNone(remaining_percent(r))  # credits never read a percentage
+            r = rec(); r['budget']['windows'][0]['used'] = bad; self.assertIsNone(remaining_percent(r, NOW))
+        r = rec(); r['budget']['windows'] = []; self.assertIsNone(remaining_percent(r, NOW))
+        r = fresh('codex'); r['quota']['used_percent'] = None; self.assertIsNone(remaining_percent(r, NOW))
+        r = rec(); r['quota'].update(state='usable', used_percent=10); self.assertIsNone(remaining_percent(r, NOW))  # credits never read a percentage
 
     def test_no_consumer_reads_a_percentage_outside_the_abstraction(self):
         root = Path(__file__).resolve().parents[1]

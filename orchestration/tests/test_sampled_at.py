@@ -92,6 +92,17 @@ class SampledAtNative(Base):
             r = rec('claude'); r['budget']['sampled_at'] = s
             self.assertEqual(decisions(r), {'select': 'defer', 'admission': 'defer', 'modes_auto': 0, 'remaining': None}, label)
 
+    def test_remaining_percent_none_for_any_native_staleness(self):  # F-D
+        later = NOW + timedelta(minutes=15)  # budget checked 19:15, now 19:35: older than the policy age, no sampled_at
+        self.assertIsNone(remaining_percent(rec('claude'), later)); self.assertIsNone(remaining_percent(rec('copilot'), later))
+        r = rec('claude'); r['budget']['windows'][0]['resets_at'] = '2026-11-29T19:19:00Z'
+        self.assertIsNone(remaining_percent(r, NOW))  # renewed window
+        r = rec('copilot'); r['budget']['additional_spend']['state'] = 'unknown'; r['budget']['additional_spend']['evidence'] = 'none'
+        self.assertIsNone(remaining_percent(r, NOW))
+        self.assertEqual(remaining_percent(rec('claude'), NOW), 90)               # positive control
+        self.assertEqual(remaining_percent(rec('claude', used=85), NOW), 15)      # inside the reserve stays a number (plan_budget refuses it)
+        self.assertEqual(remaining_percent(rec('claude', used=100), NOW), 0)
+
     def test_quota_sampled_at_binds_native_percent_record(self):
         r = rec('claude'); r['quota']['sampled_at'] = PAST_LIMIT
         self.assertEqual(decisions(r), {'select': 'defer', 'admission': 'defer', 'modes_auto': 0, 'remaining': None})
@@ -126,7 +137,8 @@ class LegacyDifferential(unittest.TestCase):
             for r in cases:
                 label = (r['provider'], r['quota'], now)
                 self.assertEqual(select([r], 'low', now), base.select([copy.deepcopy(r)], 'low', now), label)
-                self.assertEqual(remaining_percent(r, now), base.remaining_percent(copy.deepcopy(r), now), label)
+                if 'budget' not in r:  # native records intentionally changed by J02a F-D (stale budget -> None)
+                    self.assertEqual(remaining_percent(r, now), base.remaining_percent(copy.deepcopy(r), now), label)
                 self.assertEqual(quota_view(r, now), base.quota_view(copy.deepcopy(r), now), label)
             self.assertEqual(provider_modes(cases, now)[0], base.provider_modes(copy.deepcopy(cases), now)[0])
             for c in ('low', 'medium', 'high'):
