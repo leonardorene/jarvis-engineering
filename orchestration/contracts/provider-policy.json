@@ -14,6 +14,20 @@
     "suspended": "operator suspension, or no provider usable by any origin"
   },
   "never_auto": "providers with routing.auto_enabled false are never selected, whatever their telemetry",
-  "complexity_to_tier": {"low": "low", "medium": "medium", "high": "high"},
-  "tie_order": ["lowest_sufficient_tier", "provider_name", "model_name"]
+  "complexity_to_tier": {
+    "low": "low",
+    "medium": "medium",
+    "high": "high"
+  },
+  "tie_order": [
+    "lowest_sufficient_tier",
+    "provider_name",
+    "model_name"
+  ],
+  "native_units": {
+    "codex": "percent_of_window",
+    "claude": "percent_of_window",
+    "copilot": "unverified"
+  },
+  "native_units_note": "A record may carry an optional budget block only in the unit this table verifies for its provider. 'unverified' (and any provider not listed) accepts no native budget and never admits through one. Units are never converted or mixed. Copilot's unit stays unverified until read from an official, supported source."
 }

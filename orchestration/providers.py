@@ -140,18 +140,19 @@ def admission(records, mission, context, now=None):
                 why += problems
             why += _usable(record, ('telemetry_fresh',), now)
             auth = record['auth']
-            checked, q_checked, q_until = _aware(auth['checked_at']), _aware(record['quota']['checked_at']), _aware(record['quota']['valid_until'])
+            qv = quota_view(record, now)
+            checked, q_checked, q_until = _aware(auth['checked_at']), _aware(qv['checked_at']), _aware(qv['valid_until'])
             if auth['origin'] != 'telemetry_fresh' or not checked or checked > now: why.append('authentication not freshly observed')
             elif not (q_checked and q_until) or now - checked > q_until - q_checked:
                 why.append('authentication observation older than the quota freshness window')
             for name in ('availability', 'quota'):
-                s = record[name]
+                s = record[name] if name == 'availability' else qv
                 if not _fresh_fact(s, now) or s['origin'] != 'telemetry_fresh': why.append(f'{name}: observation not fresh')
             levels = model['reasoning']
             effort = next((level for level in LEVELS[LEVELS.index(mission['complexity']['level']):] if level in levels), None)
             if effort is None: why.append('reasoning level unavailable')
             def status(name):
-                s = record[name]
+                s = record[name] if name == 'availability' else qv
                 return {'state': 'usable' if s['state'] == 'usable' else 'unavailable' if s['state'] in ('unavailable', 'exhausted') else 'unknown',
                         'source': 'traycer_fresh' if s['origin'] == 'telemetry_fresh' else 'traycer_cached' if s['origin'] == 'telemetry_cached' else 'unavailable',
                         'source_ref': s['source_ref'], 'checked_at': s['checked_at'], 'valid_until': s['valid_until']}
@@ -170,6 +171,63 @@ def admission(records, mission, context, now=None):
             'route': selected, 'records': [x[3] for x in results]}
 
 
+BUDGET_UNITS = ('percent_of_window', 'credits', 'requests')
+
+
+def _budget_errors(rec):
+    """Shape rules for the optional native `budget` block. A record without it keeps the legacy percent `quota` rules unchanged."""
+    b, errors = rec['budget'], []
+    verified = POLICY['native_units'].get(rec['provider'])
+    for w in b['windows']:
+        unit, label = w['unit'], f"budget {w['kind']}"
+        if unit == 'unknown':
+            if any(w.get(k) is not None for k in ('used_percent', 'used', 'limit')): errors.append(f'{label}: unknown unit cannot carry values')
+            continue
+        if verified not in BUDGET_UNITS: errors.append(f'{label}: native unit for {rec["provider"]} is not verified')
+        elif unit != verified: errors.append(f'{label}: unit {unit} does not match the verified unit {verified}')
+        if unit == 'percent_of_window' and (w.get('used_percent') is None or w.get('used') is not None or w.get('limit') is not None):
+            errors.append(f'{label}: percent unit needs used_percent only')
+        if unit in ('credits', 'requests') and (w.get('used_percent') is not None or w.get('used') is None or not w.get('limit')):
+            errors.append(f'{label}: {unit} unit needs used and a positive limit, never a percentage')
+    if len({w['kind'] for w in b['windows']}) != len(b['windows']): errors.append('budget: duplicate window kind')
+    if b['origin'] == 'unknown' and (b['source_ref'] or b['checked_at']): errors.append('budget: unknown origin cannot carry a source')
+    if b['origin'] != 'unknown' and not (b['source_ref'] and b['checked_at']): errors.append('budget: known origin requires source and time')
+    if b['origin'] == 'operator_observed' and not b['valid_until']: errors.append('budget: operator observation requires valid_until')
+    if any(w['unit'] in ('credits', 'requests') for w in b['windows']) and rec['quota']['used_percent'] is not None:
+        errors.append('budget: a credit or request budget cannot coexist with a quota percentage')
+    for w in b['windows']:
+        if w['unit'] == 'percent_of_window' and rec['quota']['used_percent'] is not None and w['kind'] in ('five_hour', 'session') \
+                and abs(w['used_percent'] - rec['quota']['used_percent']) > 0.5:
+            errors.append('budget: percentage conflicts with quota.used_percent')
+    return errors
+
+
+def quota_view(rec, now):
+    """Quota-shaped view used by every gate. Legacy records return their own `quota` object untouched. A record with a native
+    budget is evaluated per window and fails closed: unknown unit, no fresh telemetry origin, a renewed window (the sample describes
+    a window that has ended), remaining budget inside the 20% reserve, or additional paid spend that cannot be ruled out."""
+    if 'budget' not in rec: return rec['quota']
+    b = rec['budget']
+    view = {'state': 'unknown', 'used_percent': None, 'origin': b['origin'], 'source_ref': b['source_ref'], 'checked_at': b['checked_at'], 'valid_until': b['valid_until'], 'reasons': []}
+    why = view['reasons']
+    if b['additional_spend'] != 'disabled': why.append('additional paid consumption cannot be ruled out')
+    exhausted = False
+    for w in b['windows']:
+        unit = w['unit']
+        reset = _aware(w['resets_at'])
+        if unit not in BUDGET_UNITS: why.append(f"{w['kind']}: budget unit unknown")
+        elif POLICY['native_units'].get(rec['provider']) != unit: why.append(f"{w['kind']}: native unit {unit} is not verified for {rec['provider']}")
+        elif reset is None: why.append(f"{w['kind']}: renewal time unknown")
+        elif reset <= now: why.append(f"{w['kind']}: window renewed since the observation")
+        else:
+            left = 100 - w['used_percent'] if unit == 'percent_of_window' else 100 * (w['limit'] - w['used']) / w['limit']
+            if left <= POLICY['reserve_percent']:
+                why.append(f"{w['kind']}: remaining {unit} inside the operational reserve"); exhausted = exhausted or left <= 0
+    if not why: view['state'] = 'usable'
+    elif exhausted: view['state'] = 'exhausted'
+    return view
+
+
 def check_record(rec):
     """Schema plus source rules: a known state needs a source; unknown origin cannot assert state."""
     errors = validate('provider', rec)
@@ -178,7 +236,8 @@ def check_record(rec):
         s = rec[name]
         if s['origin'] == 'unknown' and s['state'] != 'unknown': errors.append(f'{name}: unknown origin cannot assert state')
         if s['state'] != 'unknown' and not (s['source_ref'] and s['checked_at']): errors.append(f'{name}: known state requires source and time')
-    if rec['quota']['state'] != 'unknown' and rec['quota']['used_percent'] is None and rec['quota']['state'] != 'exhausted':
+    if 'budget' in rec: errors += _budget_errors(rec)
+    if rec['quota']['state'] != 'unknown' and rec['quota']['used_percent'] is None and rec['quota']['state'] != 'exhausted' and 'budget' not in rec:
         errors.append('quota: usable state requires used_percent')
     for name in ('availability', 'quota'):
         s = rec[name]
@@ -201,12 +260,12 @@ def _usable(rec, origins, now):
     why = []
     if not rec['routing']['auto_enabled']: why.append('not enabled for automatic routing')
     if rec['auth']['state'] != 'authenticated': why.append('not authenticated')
-    for name in ('availability', 'quota'):
-        s = rec[name]
+    q = quota_view(rec, now)
+    for name, s in (('availability', rec['availability']), ('quota', q)):
         if s['state'] == 'unknown' or effective_origin(s, now) not in origins: why.append(f'{name}: origin not accepted')
     if rec['availability']['state'] != 'usable': why.append('availability: not usable')
-    q = rec['quota']
-    if q['state'] != 'usable' or q['used_percent'] is None or q['used_percent'] > 100 - POLICY['reserve_percent']:
+    if 'budget' in rec: why += ['budget: ' + r for r in q['reasons']]
+    elif q['state'] != 'usable' or q['used_percent'] is None or q['used_percent'] > 100 - POLICY['reserve_percent']:
         why.append('quota: exhausted or inside the operational reserve')
     return why
 
