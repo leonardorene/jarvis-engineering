@@ -48,9 +48,10 @@ def execution_for(mission, head, ok=True):
             'review': {'required': review, 'status': 'passed' if review else 'not_applicable', 'evidence_ref': 'review/1' if review else None},
             'quality_profile': mission['quality_gates']['profiles'][0],
             'required_gates': sorted(required),
-            'worktree': {'path': 'tmp', 'branch': 'e2e', 'head': head}, 'artifacts': [{'kind': 'file', 'ref': 'out.txt'}], 'evidence': ev,
+            'worktree': {'path': 'tmp', 'branch': 'e2e', 'head': head}, 'artifacts': [{'kind': 'file', 'ref': 'out.txt'}, {'kind': 'checkpoint', 'ref': 'checkpoint/1'}], 'evidence': ev,
             'tests': [{'id': g, 'required': True, 'status': 'passed', 'evidence_ref': 'test/1'} for g in gates],
-            'acceptance': [{'id': f'ac{i}', 'required': True, 'status': 'passed', 'evidence_ref': 'test/1'} for i, _ in enumerate(mission['acceptance_criteria'], 1)],
+            'acceptance': [{'id': c['id'], 'required': True, 'status': 'passed', 'evidence_ref': 'test/1', 'reason': None, 'review_ref': 'review/1' if review else None, 'recorded_at': TS, 'authorization_ref': None} for c in mission['continuity']['criteria']] if 'continuity' in mission else [{'id': f'ac{i}', 'required': True, 'status': 'passed', 'evidence_ref': 'test/1'} for i, _ in enumerate(mission['acceptance_criteria'], 1)],
+            **({'continuity': {'plan_version': '1.0', 'mission_digest': providers.mission_digest(mission), 'activities': [{'id': a['id'], 'status': 'passed', 'attempt': 1, 'evidence_ref': 'test/1'} for a in mission['continuity']['activities']], 'local_blockers': [], 'global_blockers': [], 'failures': [], 'suspended': False, 'checkpoint_ref': 'checkpoint/1', 'checkpoint_digest': 'a'*64}} if 'continuity' in mission else {}),
             'blockers': [], 'state': 'complete', 'next_step': 'coordinator records completion'}
 
 

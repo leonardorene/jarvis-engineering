@@ -47,6 +47,25 @@ def build_roles(gates):
     return roles
 
 
+def build_continuity(issue, gates):
+    criteria = [{'id': f'AC-{i:03d}', 'acceptance_index': i - 1, 'required': True}
+                for i, _ in enumerate(issue['acceptance_criteria'], 1)]
+    activities = [{'id': 'contract', 'depends_on': [], 'criteria': [], 'scope': issue['scope'], 'required': True}]
+    impl_ids = []
+    for c in criteria:
+        tid, iid = f'test:{c["id"]}', f'implementation:{c["id"]}'
+        activities.extend([{'id': tid, 'depends_on': ['contract'], 'criteria': [c['id']], 'scope': issue['scope'], 'required': True},
+                           {'id': iid, 'depends_on': [tid], 'criteria': [c['id']], 'scope': issue['scope'], 'required': True}])
+        impl_ids.append(iid)
+    prior = list(impl_ids)
+    for gate in sorted(gates, key=GATE_ORDER.index):
+        aid = f'gate:{gate}'
+        activities.append({'id': aid, 'depends_on': prior, 'criteria': [], 'scope': issue['scope'], 'required': True})
+        prior = [aid]
+    activities.append({'id': 'checkpoint', 'depends_on': prior, 'criteria': [c['id'] for c in criteria], 'scope': issue['scope'], 'required': True})
+    return {'version': '1.0', 'criteria': criteria, 'activities': activities}
+
+
 def plan_mission(issue, readiness_rec, assessment, deps_report, registry=None, now=None, suspended=False, operator_authorized=False):
     """Returns {'mission': contract} for a ready, assessable issue, else {'mission': None, 'refused': [...]}. Always offline."""
     refused = []
@@ -63,6 +82,7 @@ def plan_mission(issue, readiness_rec, assessment, deps_report, registry=None, n
         'source_refs': [{'kind': 'issue', 'ref': issue['source_ref']}] + [{'kind': 'spec', 'ref': s['url']} for s in issue['specs']],
         'dependencies': {'explicit': deps_report['deps'].get(iid, []), 'hypotheses': hyps},
         'scope': issue['scope'], 'acceptance_criteria': issue['acceptance_criteria'],
+        'continuity': build_continuity(issue, gates),
         'steps': build_steps(issue, gates), 'roles': build_roles(gates),
         'quality_gates': {'profiles': assessment['risk']['profiles'], 'gates': gates, 'spec_required_gates': assessment['spec_required_gates']},
         'risk': {'level': assessment['risk']['level'], 'signals': assessment['risk']['signals'], 'basis': assessment['risk']['basis'], 'human_review': assessment['risk']['review']},

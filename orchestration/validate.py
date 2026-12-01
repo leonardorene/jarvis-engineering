@@ -50,6 +50,18 @@ def validate(kind, data, now=None):
     schema = json.loads((ROOT/'contracts'/f'{kind}.schema.json').read_text())
     errors = _check(data, schema, schema.get('$defs', {}))
     if errors: return errors
+    if kind == 'mission' and data.get('continuity') is not None:
+        from resilience import continuity_errors
+        errors += continuity_errors(data['continuity'], len(data['acceptance_criteria']), data['scope'])
+    if kind == 'execution':
+        c = data.get('continuity')
+        if c is not None:
+            ids = [a['id'] for a in c['activities']]
+            if len(ids) != len(set(ids)): errors.append('continuity: duplicate activity state')
+            if c['suspended'] and not (c['checkpoint_ref'] and c['checkpoint_digest']): errors.append('continuity: suspension requires a verified checkpoint reference and digest')
+            if any(b['activity_id'] not in ids for b in c['local_blockers']): errors.append('continuity: blocker references unknown activity')
+            if data['state'] == 'complete' and (c['global_blockers'] or c['local_blockers'] or any(a['status'] not in ('passed','waived','not_applicable') for a in c['activities'])):
+                errors.append('continuity: completion has open blockers or activities')
     if kind == 'route':
         now = now or datetime.now(timezone.utc)
         if now.tzinfo is None: raise ValueError('now requires timezone')
@@ -108,6 +120,15 @@ def validate(kind, data, now=None):
         if data['ownership']['executor_id'] != data['executor']['agent_id']:
             errors.append('ownership executor differs from executor agent')
         refs = {item['ref']: item['status'] for item in data['evidence']}
+        if data.get('continuity') is not None:
+            for check in data['acceptance']:
+                if check.get('recorded_at') is None: errors.append(f"acceptance.{check['id']}: timestamp required for continuity")
+                if check['status'] in ('failed','blocked','not_applicable') and not check.get('reason'):
+                    errors.append(f"acceptance.{check['id']}: reason required for {check['status']}")
+                if check['status'] == 'waived' and (not check.get('authorization_ref') or refs.get(check.get('authorization_ref')) != 'observed'):
+                    errors.append(f"acceptance.{check['id']}: waiver requires observed authorization evidence")
+                if check.get('review_ref') and refs.get(check['review_ref']) != 'observed':
+                    errors.append(f"acceptance.{check['id']}: review reference is not observed")
         for group in ('tests', 'acceptance'):
             for check in data[group]:
                 if check['status'] == 'passed' and refs.get(check['evidence_ref']) != 'observed':
@@ -157,6 +178,48 @@ def validate_execution_for_mission(mission, execution):
         errors.append('quality: execution task differs from mission')
     if execution['task']['source_ref'] not in {ref['ref'] for ref in mission['source_refs']}:
         errors.append('quality: execution source differs from mission')
+    plan = mission.get('continuity')
+    runtime = execution.get('continuity')
+    if plan is not None and runtime is None: errors.append('continuity: mission plan missing from execution')
+    if plan is None and runtime is not None: errors.append('continuity: runtime state without mission plan')
+    if plan is not None and runtime is not None:
+        expected = {a['id'] for a in plan['activities']}
+        actual = {a['id'] for a in runtime['activities']}
+        if expected != actual: errors.append('continuity: execution activity inventory differs from mission')
+        criterion_ids = {c['id'] for c in plan['criteria']}
+        acceptance_ids = {c['id'] for c in execution['acceptance']}
+        if criterion_ids != acceptance_ids: errors.append('continuity: acceptance IDs differ from mission plan')
+        from resilience import continuity_errors
+        errors += continuity_errors(plan, len(mission['acceptance_criteria']), mission['scope'])
+        states = {a['id']: a for a in runtime['activities']}
+        observed = {e['ref'] for e in execution['evidence'] if e['status'] == 'observed'}
+        artifacts = {a['ref'] for a in execution['artifacts']}
+        from providers import mission_digest
+        if runtime['mission_digest'] != mission_digest(mission): errors.append('continuity: mission digest differs from the canonical plan')
+        if not runtime['mission_digest'].startswith('sha256:') or len(runtime['mission_digest']) != 71 or any(ch not in '0123456789abcdef' for ch in runtime['mission_digest'][7:]): errors.append('continuity: mission digest is not SHA-256')
+        if runtime['checkpoint_digest'] is not None and (len(runtime['checkpoint_digest']) != 64 or any(ch not in '0123456789abcdef' for ch in runtime['checkpoint_digest'])): errors.append('continuity: checkpoint digest is not SHA-256')
+        if runtime['checkpoint_ref'] and runtime['checkpoint_ref'] not in artifacts:
+            errors.append('continuity: checkpoint reference missing from artifacts')
+        for activity in runtime['activities']:
+            if activity['status'] in ('passed','failed','waived','not_applicable') and activity['evidence_ref'] not in observed:
+                errors.append(f"continuity: {activity['id']} terminal state lacks observed evidence")
+        if runtime['suspended'] and not runtime['checkpoint_digest']: errors.append('continuity: suspended execution lacks checkpoint digest')
+        if runtime['suspended'] and any(a['status'] == 'running' for a in runtime['activities']):
+            errors.append('continuity: suspended snapshot contains a running activity')
+        if (runtime['global_blockers'] or runtime['suspended']) and any(a['status'] == 'running' for a in runtime['activities']):
+            errors.append('continuity: global stop contains a running activity')
+        by_id = {a['id']: a for a in plan['activities']}
+        for aid, activity in states.items():
+            if activity['status'] in ('running','passed') and any(states.get(dep, {}).get('status') not in ('passed','waived','not_applicable') for dep in by_id.get(aid, {}).get('depends_on', [])):
+                errors.append(f'continuity: {aid} advanced before its dependencies')
+        blocked = {b['activity_id'] for b in runtime['local_blockers']}
+        changed = True
+        while changed:
+            changed = False
+            for a in plan['activities']:
+                if a['id'] not in blocked and any(dep in blocked for dep in a['depends_on']): blocked.add(a['id']); changed = True
+        if any(states.get(aid, {}).get('status') in ('running','passed') for aid in blocked):
+            errors.append('continuity: local blocker descendant is active or passed')
     return errors
 
 

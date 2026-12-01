@@ -34,3 +34,12 @@ Old worktree, transcript, artifacts and evidence are never deleted. Unobserved m
 PASS needs all of: old executor verified inactive, old role absence, new claim verified, new agent resumes from the checkpoint and passes the deterministic test, independent coordinator verification, and `handoff --transfer` exit 0. Anything else is FAIL or BLOCKED. Record with Traycer version, provider/model, timestamps, commands and record hashes.
 
 Helpers (separate branch, offline-validated only): `resilience.py` for checkpoint chains, worktree isolation and recovery decisions; see `V04-V06-INCREMENTS.md`.
+
+
+## Execution Continuity (EC1–EC4, local contract)
+
+- Before running an activity, read the canonical mission plan and `jarvis --home <state-dir> mission <mission-id>`; claim it only when dependencies are passed and no global stop or propagated local blocker applies: `jarvis --home <state-dir> claim <mission.json> <activity-id> <round-id> <idempotency-key> --claims-file <fresh-ownership-observation.json> (checked_at, valid_until, claims) --worktree <isolated-worktree> [--repair-ref <evidence-ref>]`. The command serializes claims through the existing event lock.
+- Record state through the existing event journal: `jarvis --home <state-dir> emit continuity.recorded <mission-id> --data '<JSON with idempotency_key and snapshot>'`. Reuse the same key when resuming the same checkpoint; an existing event is returned without duplicate work.
+- Persist a checkpoint using `resilience.py append` before suspension and include its returned reference in the snapshot. A global blocker suspends every activity; local blockers stop only that activity and descendants. Never repeat `passed` work.
+- Group failures by stable fingerprint/root cause and keep every occurrence/evidence reference. Retry once per activity and round only with a new repair reference; then the circuit stays open for human review.
+- Traycer remains the executor: deliver the mission, state snapshot and eligible activity IDs using the existing native task/message flow. This contract does not dispatch, install, or activate a runtime.

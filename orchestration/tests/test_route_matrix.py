@@ -52,6 +52,8 @@ class Fixture:
         self.rebind()
 
     def rebind(self):
+        if self.mission.get('continuity'):
+            for activity in self.mission['continuity']['activities']: activity['scope'] = list(self.mission['scope'])
         self.context['mission_digest'] = providers.mission_digest(self.mission)
         for c in self.context['candidates']: c['workspace']['scopes'] = list(self.mission['scope'])
 

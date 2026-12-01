@@ -28,7 +28,7 @@ from validate import ROOT
 
 EVENT_VERSION = '1.0'
 SUPPORTED_CONTRACTS = {'1.0'}
-EVENT_TYPES = ('mission.created', 'stage.completed', 'routing.decided', 'checkpoint.recorded', 'agent.state', 'mission.completed', 'mission.blocked')
+EVENT_TYPES = ('mission.created', 'stage.completed', 'routing.decided', 'checkpoint.recorded', 'agent.state', 'mission.completed', 'mission.blocked', 'continuity.recorded', 'continuity.claimed')
 STAGES = ('discovery', 'context', 'readiness', 'planning', 'routing', 'delegation', 'checkpoint', 'recovery', 'validation', 'evidence', 'learning', 'recommendation')
 PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
 
@@ -51,7 +51,15 @@ def emit(home, etype, mission_id, data=None, now=None):
     path = Path(home) / 'events.jsonl'
     with (Path(home) / 'events.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # seq read + append must be atomic across processes; ponytail: POSIX only
-        seq = len(path.read_text().splitlines()) + 1 if path.exists() else 1
+        prior = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+        idem = (data or {}).get('idempotency_key')
+        if etype == 'continuity.recorded' and not idem: raise ValueError('continuity.recorded requires idempotency_key')
+        if idem:
+            old = next((e for e in prior if e['mission'] == mission_id and e['type'] == etype and e['data'].get('idempotency_key') == idem), None)
+            if old:
+                if etype == 'continuity.recorded' and old['data'] != (data or {}): raise ValueError('idempotency key reused with different continuity state')
+                return old
+        seq = len(prior) + 1
         ev = {'v': EVENT_VERSION, 'seq': seq, 'at': now or _now(), 'type': etype, 'mission': mission_id, 'data': data or {}}
         with path.open('a') as f: f.write(json.dumps(ev, sort_keys=True) + '\n'); f.flush(); os.fsync(f.fileno())
     return ev
@@ -68,7 +76,7 @@ def events(home, mission=None):
 
 
 def mission_state(home, mission):
-    evs, st = events(home, mission), {'mission': mission, 'status': 'unknown', 'stages': [], 'routing': [], 'checkpoints': 0, 'agents': {}, 'blocked_reason': None}
+    evs, st = events(home, mission), {'mission': mission, 'status': 'unknown', 'stages': [], 'routing': [], 'checkpoints': 0, 'agents': {}, 'blocked_reason': None, 'continuity': {}, 'continuity_claims': [], 'failure_groups': []}
     for e in evs:
         t, d = e['type'], e['data']
         if t == 'mission.created': st['status'] = 'running'
@@ -78,8 +86,81 @@ def mission_state(home, mission):
         elif t == 'agent.state': st['agents'][d['agent_id']] = d['state']
         elif t == 'mission.blocked': st['status'], st['blocked_reason'] = 'blocked', d.get('reason')
         elif t == 'mission.completed': st['status'] = 'complete'
+        elif t == 'continuity.recorded':
+            st['continuity'] = d.get('snapshot', st['continuity'])
+            from resilience import continuity_failures
+            st['failure_groups'] = continuity_failures(st['continuity'].get('failures', []))
+        elif t == 'continuity.claimed': st['continuity_claims'].append(d)
     st['next_stage'] = next((s for s in STAGES if s not in st['stages']), None)
     return st
+
+
+def record_continuity(home, mission, snapshot, idempotency_key):
+    """Append an idempotent continuity snapshot to the existing event journal."""
+    if not isinstance(snapshot, dict): raise ValueError('snapshot must be an object')
+    if snapshot.get('suspended') and not (snapshot.get('checkpoint_ref') and snapshot.get('checkpoint_digest')):
+        raise ValueError('suspended execution requires a checkpoint reference and digest')
+    return emit(home, 'continuity.recorded', mission, {'idempotency_key': idempotency_key, 'snapshot': snapshot})
+
+
+def claim_continuity_activity(home, mission, activity_id, round_id, idempotency_key, ownership_observation=None, worktree=None, repaired_ref=None, now=None):
+    """Atomically claim one eligible activity; same-key resume is idempotent, competing owners defer."""
+    from intel.readiness import continuity_eligibility
+    from resilience import can_claim, retry_admission
+    from validate import validate
+    errors = validate('mission', mission)
+    if errors or not mission.get('continuity'): return {'decision':'blocked','why':'invalid or legacy mission contract'}
+    if not isinstance(ownership_observation, dict) or not isinstance(ownership_observation.get('claims'), list) or not worktree:
+        return {'decision':'defer','why':'current ownership observation or isolated worktree unknown'}
+    try:
+        checked = datetime.fromisoformat(ownership_observation['checked_at'].replace('Z','+00:00'))
+        valid_until = datetime.fromisoformat(ownership_observation['valid_until'].replace('Z','+00:00'))
+        observed_now = datetime.fromisoformat((now or _now()).replace('Z','+00:00'))
+        if checked.tzinfo is None or valid_until.tzinfo is None or observed_now.tzinfo is None or checked > observed_now or valid_until <= observed_now:
+            raise ValueError('stale ownership observation')
+    except (KeyError, TypeError, ValueError):
+        return {'decision':'defer','why':'ownership observation is missing, malformed or stale'}
+    for scope in mission['scope']:
+        conflicts = can_claim(ownership_observation['claims'], {'role':'executor','scope':scope,'agent':'jarvis:'+mission['mission_id'],'worktree':worktree})
+        if conflicts: return {'decision':'defer','why':'ownership conflict: '+ '; '.join(conflicts)}
+    path = Path(home) / 'events.jsonl'
+    with (Path(home) / 'events.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        prior = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+        mine = [e for e in prior if e['mission'] == mission['mission_id']]
+        replay = next((e for e in mine if e['type'] == 'continuity.claimed' and e['data'].get('idempotency_key') == idempotency_key), None)
+        if replay:
+            if replay['data'].get('mission_digest') != providers.mission_digest(mission):
+                return {'decision':'blocked','why':'mission digest changed since claim'}
+            if replay['data'].get('activity_id') != activity_id or replay['data'].get('round_id') != round_id:
+                return {'decision':'blocked','why':'idempotency key reused for a different claim'}
+            return {'decision':'resume','claim':replay,'why':'idempotent claim replay'}
+        snapshot = {}
+        for event in mine:
+            if event['type'] == 'continuity.recorded': snapshot = event['data'].get('snapshot', snapshot)
+        if snapshot and snapshot.get('mission_digest') != providers.mission_digest(mission):
+            return {'decision':'blocked','why':'checkpoint mission digest differs from the current plan'}
+        states = {a['id']: a['status'] for a in snapshot.get('activities', [])}
+        entry = next((a for a in mission['continuity']['activities'] if a['id'] == activity_id), None)
+        if entry is None: return {'decision':'blocked','why':'unknown activity'}
+        for e in mine:
+            if e['type'] != 'continuity.claimed' or e['data'].get('activity_id') != activity_id: continue
+            if states.get(activity_id) not in ('passed','failed','blocked','waived','not_applicable'):
+                return {'decision':'defer','why':'activity already claimed','claim':e}
+        failures = snapshot.get('failures', [])
+        if states.get(activity_id) == 'failed':
+            retry = retry_admission(failures, activity_id, round_id, repaired_ref, bool(snapshot.get('global_blockers')) or snapshot.get('suspended'))
+            if retry['decision'] != 'admit': return retry
+        state = dict(snapshot); state['activities'] = states
+        if states.get(activity_id) == 'failed': state['activities'][activity_id] = 'pending'
+        admission = continuity_eligibility(mission['continuity'], state, mission['scope'])
+        if admission['errors'] or activity_id not in admission['eligible']:
+            return {'decision':'defer','why':'activity is not eligible','details':admission}
+        attempt = 1 + sum(1 for e in mine if e['type'] == 'continuity.claimed' and e['data'].get('activity_id') == activity_id and e['data'].get('round_id') == round_id)
+        ev = {'v':EVENT_VERSION,'seq':len(prior)+1,'at':now or _now(),'type':'continuity.claimed','mission':mission['mission_id'],
+              'data':{'activity_id':activity_id,'round_id':round_id,'attempt':attempt,'idempotency_key':idempotency_key,'repair_ref':repaired_ref,'mission_digest':providers.mission_digest(mission),'worktree':worktree}}
+        with path.open('a') as f: f.write(json.dumps(ev,sort_keys=True)+'\n'); f.flush(); os.fsync(f.fileno())
+        return {'decision':'admit','claim':ev,'why':'eligible activity claimed'}
 
 
 def routing_history(home):
@@ -265,6 +346,7 @@ def main(argv=None):
     sub.add_parser('doctor'); sub.add_parser('compat'); sub.add_parser('smoke'); sub.add_parser('routing-history')
     e = sub.add_parser('emit'); e.add_argument('type'); e.add_argument('mission'); e.add_argument('--data', default='{}')
     m = sub.add_parser('mission'); m.add_argument('mission')
+    q = sub.add_parser('claim'); q.add_argument('mission_file'); q.add_argument('activity'); q.add_argument('round_id'); q.add_argument('idempotency_key'); q.add_argument('--repair-ref'); q.add_argument('--claims-file', required=True); q.add_argument('--worktree', required=True)
     h = sub.add_parser('health'); h.add_argument('analysis', help='JSON from `jarvis intel analyze`')
     sub.add_parser('intel', help='v0.5 engineering intelligence (snapshot/analyze); remaining args go to jarvis_intel.py')
     r = sub.add_parser('route'); r.add_argument('registry'); r.add_argument('--mission', help='canonical mission JSON'); r.add_argument('--context', help='operator admission context JSON'); r.add_argument('--event-mission', help='mission ID for event recording')
@@ -278,6 +360,7 @@ def main(argv=None):
     elif a.cmd == 'smoke': out = smoke()
     elif a.cmd == 'emit': out = emit(home_dir(a.home), a.type, a.mission, json.loads(a.data))
     elif a.cmd == 'mission': out = mission_state(home_dir(a.home), a.mission)
+    elif a.cmd == 'claim': out = claim_continuity_activity(home_dir(a.home), json.loads(Path(a.mission_file).read_text()), a.activity, a.round_id, a.idempotency_key, json.loads(Path(a.claims_file).read_text()), a.worktree, a.repair_ref)
     elif a.cmd == 'routing-history': out = routing_history(home_dir(a.home))
     elif a.cmd == 'health': out = proactive.health_report(adapters.load_json(a.analysis))
     elif a.cmd == 'route':

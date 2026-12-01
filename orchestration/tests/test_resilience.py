@@ -199,3 +199,40 @@ class RecoveryTests(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+class ContinuityTests(unittest.TestCase):
+    def setUp(self):
+        from resilience import continuity_errors
+        self.plan = {'version':'1.0','criteria':[{'id':'AC-001','acceptance_index':0,'required':True}],
+                     'activities':[{'id':'contract','depends_on':[],'criteria':[],'scope':['x'],'required':True},
+                                   {'id':'work','depends_on':['contract'],'criteria':['AC-001'],'scope':['x'],'required':True},
+                                   {'id':'checkpoint','depends_on':['work'],'criteria':['AC-001'],'scope':['x'],'required':True}]}
+
+    def test_graph_rejects_unknown_nodes_cycles_and_unmapped_acceptance(self):
+        from resilience import continuity_errors
+        self.assertEqual(continuity_errors(self.plan,1,['x']),[])
+        bad=copy.deepcopy(self.plan); bad['activities'][0]['depends_on']=['missing']
+        self.assertTrue(any('unknown dependency' in e for e in continuity_errors(bad,1,['x'])))
+        bad=copy.deepcopy(self.plan); bad['activities'][0]['depends_on']=['checkpoint']
+        self.assertTrue(any('cycle' in e for e in continuity_errors(bad,1,['x'])))
+        bad=copy.deepcopy(self.plan); bad['criteria'][0]['acceptance_index']=3
+        self.assertTrue(continuity_errors(bad,1,['x']))
+
+    def test_failure_aggregation_and_retry_circuit(self):
+        from resilience import continuity_failures, retry_admission
+        failures=[{'activity_id':'work','round_id':'r1','attempt':1,'category':'test','symptom':'failed','id':'f1'},
+                  {'activity_id':'work','round_id':'r1','attempt':1,'category':'test','symptom':'failed','id':'f2'}]
+        self.assertEqual(len(continuity_failures(failures)),1)
+        self.assertEqual(retry_admission([], 'work','r1')['decision'],'admit')
+        self.assertEqual(retry_admission(failures,'work','r1')['decision'],'defer')
+        failures[0]['repair_ref']='patch/1'; failures[1]['repair_ref']='patch/1'
+        self.assertEqual(retry_admission(failures,'work','r1','patch/2')['attempt'],2)
+        failures.append({'activity_id':'work','round_id':'r1','attempt':2,'repair_ref':'patch/2'})
+        self.assertEqual(retry_admission(failures,'work','r1','patch/3')['decision'],'circuit_open')
+        self.assertEqual(retry_admission([], 'work','r1',global_stop=True)['decision'],'defer')
+
+    def test_failure_groups_keep_independent_roots_and_occurrences(self):
+        from resilience import continuity_failures
+        rows=[{'activity_id':'a','root_cause':'disk','attempt':1,'criteria':['AC-001']},{'activity_id':'b','root_cause':'provider','attempt':1,'criteria':['AC-002']},{'activity_id':'a','root_cause':'disk','attempt':2,'criteria':['AC-001']}]
+        groups=continuity_failures(rows)
+        self.assertEqual(len(groups),2); self.assertEqual(len(groups[0]['occurrences']),2); self.assertTrue(groups[0]['criteria'])

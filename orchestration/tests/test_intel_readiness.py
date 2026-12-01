@@ -159,3 +159,56 @@ class RiskTests(unittest.TestCase):
 
 
 if __name__ == '__main__': unittest.main()
+
+class ContinuityReadinessTests(unittest.TestCase):
+    def test_spt82_local_blocker_isolated_but_global_mac_stop_freezes_all(self):
+        plan={'version':'1.0','criteria':[{'id':'AC-001','acceptance_index':0,'required':True}],
+              'activities':[{'id':'diagnostic','depends_on':[],'criteria':[],'scope':['spt82'],'required':True},
+                            {'id':'blocked-build','depends_on':['diagnostic'],'criteria':['AC-001'],'scope':['spt82'],'required':True},
+                            {'id':'independent-doc','depends_on':[],'criteria':[],'scope':['docs'],'required':True}]}
+        local=readiness.continuity_eligibility(plan,{'local_blockers':[{'activity_id':'blocked-build','reason':'blocked'}]})
+        self.assertEqual(local['eligible'],['diagnostic','independent-doc'])
+        global_stop=readiness.continuity_eligibility(plan,{'global_blockers':['disk-pressure']})
+        self.assertEqual(global_stop['eligible'],[])
+
+    def test_successful_activity_is_not_repeated_on_resume(self):
+        plan={'version':'1.0','criteria':[{'id':'AC-001','acceptance_index':0,'required':True}],
+              'activities':[{'id':'done','depends_on':[],'criteria':['AC-001'],'scope':['x'],'required':True},
+                            {'id':'next','depends_on':['done'],'criteria':['AC-001'],'scope':['x'],'required':True}]}
+        got=readiness.continuity_eligibility(plan,{'activities':{'done':'passed'}})
+        self.assertEqual(got['eligible'],['next'])
+
+class OperationalCounterproofs(unittest.TestCase):
+    def test_spt82_separate_causes_do_not_stop_independent_work(self):
+        plan={'version':'1.0','criteria':[{'id':'AC-001','acceptance_index':0,'required':True}],
+              'activities':[{'id':'diagnostic','depends_on':[],'criteria':[],'scope':['android','web'],'required':True},
+                            {'id':'android-build','depends_on':['diagnostic'],'criteria':['AC-001'],'scope':['android'],'required':True},
+                            {'id':'android-e2e','depends_on':['android-build'],'criteria':['AC-001'],'scope':['android'],'required':True},
+                            {'id':'web-e2e','depends_on':['diagnostic'],'criteria':['AC-001'],'scope':['web'],'required':True},
+                            {'id':'diagnostic-independent','depends_on':[],'criteria':[],'scope':['diag'],'required':True}]}
+        state={'activities':{'diagnostic':'passed'},'local_blockers':[{'activity_id':'android-build','reason':'signing missing; build admission is below 10 GiB floor (observed 9.89 GiB)'},{'activity_id':'web-e2e','reason':'browser unavailable'}]}
+        got=readiness.continuity_eligibility(plan,state)
+        self.assertEqual(got['eligible'],['diagnostic-independent'])
+        self.assertEqual(set(got['blocked']),{'android-build','android-e2e','web-e2e'})
+        global_stop=readiness.continuity_eligibility(plan,{**state,'global_blockers':['quota stale']})
+        self.assertEqual(global_stop['eligible'],[])
+
+    def test_mac_maintenance_fixture_preserves_paths_when_ownership_unknown(self):
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            protected=Path(tmp)/'build'/'sentinel';protected.parent.mkdir();protected.write_bytes(b'keep')
+            before=protected.read_bytes()
+            plan={'version':'1.0','criteria':[{'id':'AC-001','acceptance_index':0,'required':True}],
+                  'activities':[{'id':'destructive-cleanup','depends_on':[],'criteria':['AC-001'],'scope':['build/','.dart_tool/'],'required':True},
+                                {'id':'post-clean-check','depends_on':['destructive-cleanup'],'criteria':['AC-001'],'scope':['build/'],'required':True},
+                                {'id':'read-only-inventory','depends_on':[],'criteria':[],'scope':['inventory'],'required':True}]}
+            blocked=readiness.continuity_eligibility(plan,{'local_blockers':[{'activity_id':'destructive-cleanup','reason':'simctl recording active; ownership unknown'}]})
+            self.assertEqual(blocked['eligible'],['read-only-inventory'])
+            self.assertEqual(protected.read_bytes(),before)
+
+    def test_uncertain_effect_is_not_replayed_automatically(self):
+        plan={'version':'1.0','criteria':[{'id':'AC-001','acceptance_index':0,'required':True}],
+              'activities':[{'id':'effect','depends_on':[],'criteria':['AC-001'],'scope':['payment'],'required':True}]}
+        got=readiness.continuity_eligibility(plan,{'activities':{'effect':'uncertain'}})
+        self.assertEqual(got['eligible'],[])

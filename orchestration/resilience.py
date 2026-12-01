@@ -243,6 +243,109 @@ def recovery_plan(chain, holder, claims, successor_path=None, old_path=None, han
     return _result('proceed_isolated', False, False, reasons + ['isolated worktree and previous owner tree write-protected for this user; reconcile old owner output only after review'], True, True)
 
 
+
+CONTINUITY_STATES = {'pending', 'running', 'suspended', 'uncertain', 'passed', 'failed', 'blocked', 'waived', 'not_applicable'}
+
+
+def continuity_errors(plan, acceptance_count, mission_scope):
+    """Validate a versioned acceptance/activity graph before any work is admitted."""
+    from intel import graph
+
+    errors = []
+    if not isinstance(plan, dict) or plan.get('version') != '1.0':
+        return ['continuity plan: unsupported or missing version']
+    criteria = plan.get('criteria')
+    activities = plan.get('activities')
+    if not isinstance(criteria, list) or not isinstance(activities, list):
+        return ['continuity plan: criteria and activities must be lists']
+    criterion_ids = [c.get('id') for c in criteria if isinstance(c, dict)]
+    if len(criterion_ids) != len(criteria) or len(set(criterion_ids)) != len(criteria):
+        errors.append('continuity plan: invalid or duplicate criterion id')
+    indexes = [c.get('acceptance_index') for c in criteria]
+    if any(not isinstance(i, int) or isinstance(i, bool) or i < 0 or i >= acceptance_count for i in indexes):
+        errors.append('continuity plan: acceptance index out of range')
+    if len(set(indexes)) != len(indexes) or set(indexes) != set(range(acceptance_count)):
+        errors.append('continuity plan: every acceptance criterion must map exactly once')
+    ids = [a.get('id') for a in activities if isinstance(a, dict)]
+    if len(ids) != len(activities) or not ids or len(set(ids)) != len(ids):
+        errors.append('continuity plan: invalid, empty or duplicate activity id')
+        return errors
+    known = set(ids)
+    deps = {}
+    used_criteria = set()
+    allowed_scope = set(mission_scope)
+    for activity in activities:
+        aid = activity.get('id')
+        dependencies = activity.get('depends_on')
+        refs = activity.get('criteria')
+        scopes = activity.get('scope')
+        if not isinstance(dependencies, list) or len(dependencies) != len(set(dependencies)):
+            errors.append(f'continuity plan: invalid dependencies for {aid}')
+            dependencies = []
+        if any(dep not in known for dep in dependencies):
+            errors.append(f'continuity plan: unknown dependency for {aid}')
+        if aid in dependencies:
+            errors.append(f'continuity plan: self dependency for {aid}')
+        deps[aid] = set(dependencies)
+        if not isinstance(refs, list) or len(refs) != len(set(refs)) or any(ref not in criterion_ids for ref in refs):
+            errors.append(f'continuity plan: invalid acceptance references for {aid}')
+        else:
+            used_criteria.update(refs)
+        if not isinstance(scopes, list) or any(not isinstance(scope, str) or scope not in allowed_scope for scope in scopes):
+            errors.append(f'continuity plan: activity scope exceeds mission scope for {aid}')
+    if used_criteria != set(criterion_ids):
+        errors.append('continuity plan: every criterion must have an activity')
+    order, cycles = graph.topological_order(deps)
+    if cycles:
+        errors.append('continuity plan: dependency cycle')
+    if set(order) | set(cycles) != known:
+        errors.append('continuity plan: dependencies could not be ordered')
+    return errors
+
+
+def continuity_failures(failures):
+    """Group shared root causes while retaining every occurrence and affected activity."""
+    groups = {}
+    for failure in failures:
+        key = failure.get('root_cause') or failure.get('fingerprint')
+        if not key:
+            key = failure_fingerprint(failure)
+        group = groups.setdefault(key, {'root_cause': key, 'occurrences': [], 'activities': set(), 'criteria': set()})
+        group['occurrences'].append(failure)
+        group['activities'].add(failure.get('activity_id'))
+        group['criteria'].update(failure.get('criteria', []))
+    return [
+        {'root_cause': key, 'occurrences': sorted(group['occurrences'], key=lambda x: (x.get('attempt', 0), x.get('id', ''))),
+         'activities': sorted(x for x in group['activities'] if x is not None), 'criteria': sorted(group['criteria'])}
+        for key, group in sorted(groups.items())
+    ]
+
+
+def failure_fingerprint(failure):
+    """Fingerprint stable failure fields only; raw output and secrets never enter the digest."""
+    import hashlib
+    import json
+
+    fields = {key: failure.get(key) for key in ('category', 'phase', 'environment', 'symptom') if failure.get(key) is not None}
+    return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+
+
+def retry_admission(failures, activity_id, round_id, repaired_ref=None, global_stop=False):
+    """Permit one retry only after a new repair reference; a global stop always wins."""
+    if global_stop:
+        return {'decision': 'defer', 'attempt': None, 'why': 'global stop'}
+    prior = [f for f in failures if f.get('activity_id') == activity_id and f.get('round_id') == round_id]
+    attempts = sorted({f.get('attempt', 0) for f in prior})
+    if not prior:
+        return {'decision': 'admit', 'attempt': 1, 'why': 'initial attempt'}
+    retries = max(0, len(attempts) - 1)
+    if retries >= 1:
+        return {'decision': 'circuit_open', 'attempt': None, 'why': 'retry limit reached for this activity and round'}
+    refs = {f.get('repair_ref') for f in prior}
+    if not repaired_ref or repaired_ref in refs:
+        return {'decision': 'defer', 'attempt': None, 'why': 'new repair evidence required'}
+    return {'decision': 'admit', 'attempt': max(attempts) + 1, 'why': 'new repair evidence recorded'}
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     sub = p.add_subparsers(dest='cmd', required=True)

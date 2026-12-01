@@ -43,6 +43,90 @@ class PlatformTests(unittest.TestCase):
         rec = next(s for s in r['stages'] if s['stage'] == 'recovery')
         self.assertTrue(r['ok']); self.assertTrue(rec['detail']['recovered']); self.assertTrue(rec['detail']['detected'])
 
+
+    def test_continuity_event_is_idempotent_and_projects_snapshot(self):
+        import jarvis
+        with tempfile.TemporaryDirectory() as tmp:
+            snapshot={'plan_version':'1.0','mission_digest':'digest/1','activities':[],'local_blockers':[],'global_blockers':[],'failures':[],'suspended':False,'checkpoint_ref':None,'checkpoint_digest':None}
+            first=jarvis.record_continuity(tmp,'m',snapshot,'resume/1')
+            second=jarvis.record_continuity(tmp,'m',snapshot,'resume/1')
+            self.assertEqual(first['seq'],second['seq'])
+            self.assertEqual(len(jarvis.events(tmp,'m')),1)
+            self.assertEqual(jarvis.mission_state(tmp,'m')['continuity'],snapshot)
+            with self.assertRaisesRegex(ValueError,'different continuity state'):
+                jarvis.record_continuity(tmp,'m',{**snapshot,'global_blockers':['stop']},'resume/1')
+            with self.assertRaisesRegex(ValueError,'checkpoint'):
+                jarvis.record_continuity(tmp,'m',{**snapshot,'suspended':True},'resume/2')
+
+    def test_continuity_claim_is_atomic_and_resume_safe(self):
+        import e2e, jarvis
+        mission = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
+        first = mission['continuity']['activities'][0]
+        with tempfile.TemporaryDirectory() as tmp:
+            a = jarvis.claim_continuity_activity(tmp, mission, first['id'], 'r1', 'claim/1', {'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}, '/tmp/wt')
+            replay = jarvis.claim_continuity_activity(tmp, mission, first['id'], 'r1', 'claim/1', {'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}, '/tmp/wt')
+            competing = jarvis.claim_continuity_activity(tmp, mission, first['id'], 'r1', 'claim/2', {'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}, '/tmp/wt')
+            self.assertEqual(a['decision'], 'admit')
+            self.assertEqual(replay['decision'], 'resume')
+            self.assertEqual(competing['decision'], 'defer')
+            changed=copy.deepcopy(mission); changed['objective'] += ' changed'
+            digest_mismatch=jarvis.claim_continuity_activity(tmp, changed, first['id'], 'r1', 'claim/1', {'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}, '/tmp/wt')
+            self.assertEqual(digest_mismatch['decision'], 'blocked')
+            self.assertEqual(jarvis.claim_continuity_activity(tmp, mission, 'wrong', 'r1', 'claim/1', {'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}, '/tmp/wt')['decision'], 'blocked')
+            snapshot={'plan_version':'1.0','mission_digest':e2e.providers.mission_digest(mission),'activities':[{'id':x['id'],'status':'pending','attempt':0,'evidence_ref':None} for x in mission['continuity']['activities']],
+                      'local_blockers':[],'global_blockers':[],'failures':[],'suspended':False,'checkpoint_ref':None,'checkpoint_digest':None}
+            snapshot['activities'][0].update(status='passed',attempt=1,evidence_ref='evidence/contract')
+            jarvis.record_continuity(tmp,mission['mission_id'],snapshot,'snapshot/1')
+            next_activity=mission['continuity']['activities'][1]
+            self.assertEqual(jarvis.claim_continuity_activity(tmp,mission,next_activity['id'],'r1','claim/3',{'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]},'/tmp/wt')['decision'],'admit')
+
+    def test_continuity_claim_defers_on_unknown_stale_or_conflicting_ownership(self):
+        import e2e, jarvis
+        mission = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
+        aid=mission['continuity']['activities'][0]['id']
+        with tempfile.TemporaryDirectory() as tmp:
+            base={'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}
+            self.assertEqual(jarvis.claim_continuity_activity(tmp,mission,aid,'r','k')['decision'],'defer')
+            stale={**base,'valid_until':'2000-01-01T00:00:00Z'}
+            self.assertEqual(jarvis.claim_continuity_activity(tmp,mission,aid,'r','k',stale,'/tmp/wt')['decision'],'defer')
+            conflict={**base,'claims':[{'role':'other','scope':mission['scope'][0],'agent':'active-agent'}]}
+            self.assertEqual(jarvis.claim_continuity_activity(tmp,mission,aid,'r','k',conflict,'/tmp/wt')['decision'],'defer')
+
+    def test_continuity_acceptance_requires_timestamp_reason_and_waiver_evidence(self):
+        import copy, e2e
+        mission = next(iter(e2e.pipeline.analyze(*e2e.fixtures(), e2e.NOW)['missions'].values()))['mission']
+        ex=e2e.execution_for(mission,'abcdef012345')
+        self.assertEqual(validate('execution',ex),[])
+        bad=copy.deepcopy(ex); bad['acceptance'][0].update(status='blocked',recorded_at=None,reason=None); bad['state']='blocked'; bad['blockers']=['fixture blocker']
+        errors=validate('execution',bad)
+        self.assertTrue(any('timestamp required' in x for x in errors)); self.assertTrue(any('reason required' in x for x in errors))
+        waived=copy.deepcopy(ex); waived['acceptance'][0].update(status='waived',authorization_ref='missing/approval'); waived['state']='blocked'; waived['blockers']=['waiver pending review']
+        self.assertTrue(any('waiver requires observed authorization' in x for x in validate('execution',waived)))
+
+    def test_ownership_mutation_is_detected_as_unsafe_admission(self):
+        import e2e, jarvis, resilience
+        from unittest.mock import patch
+        mission=next(iter(e2e.pipeline.analyze(*e2e.fixtures(),e2e.NOW)['missions'].values()))['mission']
+        aid=mission['continuity']['activities'][0]['id']; scope=mission['scope'][0]
+        obs={'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[{'role':'other','scope':scope,'agent':'active-owner'}]}
+        with tempfile.TemporaryDirectory() as safe, tempfile.TemporaryDirectory() as mutant:
+            expected=jarvis.claim_continuity_activity(safe,mission,aid,'r','safe',obs,'/tmp/wt')
+            self.assertEqual(expected['decision'],'defer')
+            with patch('resilience.can_claim',return_value=[]):
+                defect=jarvis.claim_continuity_activity(mutant,mission,aid,'r','mutant',obs,'/tmp/wt')
+            self.assertEqual(defect['decision'],'admit')  # disabling the ownership guard violates the asserted safe outcome above
+
+    def test_simultaneous_claims_cannot_start_duplicate_activity(self):
+        from concurrent.futures import ThreadPoolExecutor
+        import e2e, jarvis
+        mission=next(iter(e2e.pipeline.analyze(*e2e.fixtures(),e2e.NOW)['missions'].values()))['mission']
+        aid=mission['continuity']['activities'][0]['id']
+        obs={'checked_at':jarvis._now(),'valid_until':'2099-01-01T00:00:00Z','claims':[]}
+        with tempfile.TemporaryDirectory() as tmp:
+            def attempt(key): return jarvis.claim_continuity_activity(tmp,mission,aid,'r',key,obs,'/tmp/wt')['decision']
+            with ThreadPoolExecutor(max_workers=2) as pool: outcomes=list(pool.map(attempt,['parallel/1','parallel/2']))
+        self.assertEqual(sorted(outcomes),['admit','defer'])
+
     def test_extra_mission_gate_cannot_be_omitted_from_complete_execution(self):
         snap, ctx, recs = e2e.fixtures()
         analysis = e2e.pipeline.analyze(snap, ctx, recs, e2e.NOW)

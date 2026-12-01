@@ -93,3 +93,26 @@ def classify(issue, issues_by_id, report, ctx, gates, prs=()):
     if refine: return {'id': iid, 'status': 'needs_refinement', 'reasons': refine, 'warnings': block}
     if block: return {'id': iid, 'status': 'blocked', 'reasons': block, 'warnings': []}
     return {'id': iid, 'status': 'ready', 'reasons': [], 'warnings': []}
+
+
+def continuity_eligibility(plan, state=None, mission_scope=None):
+    """Deterministic activity admission: global stops freeze all; local stops propagate only downstream."""
+    from resilience import continuity_errors
+    state = state or {}
+    errors = continuity_errors(plan, len(plan.get('criteria', [])), mission_scope if mission_scope is not None else sorted({s for a in plan.get('activities', []) for s in a.get('scope', [])}))
+    if errors: return {'eligible': [], 'blocked': [], 'errors': errors}
+    activities = {a['id']: a for a in plan['activities']}
+    ordered, _ = graph.topological_order({a['id']: set(a['depends_on']) for a in plan['activities']})
+    states = state.get('activities', {})
+    global_stop = bool(state.get('global_blockers')) or state.get('suspended') is True
+    blocked = set()
+    for b in state.get('local_blockers', []):
+        blocked.add(b['activity_id'])
+    changed = True
+    while changed:
+        changed = False
+        for a in plan['activities']:
+            if a['id'] not in blocked and any(dep in blocked for dep in a['depends_on']): blocked.add(a['id']); changed = True
+    complete = {'passed', 'waived', 'not_applicable'}
+    eligible = [] if global_stop else [aid for aid in ordered if aid not in blocked and states.get(aid, 'pending') == 'pending' and all(states.get(d, 'pending') in complete for d in activities[aid]['depends_on'])]
+    return {'eligible': eligible, 'blocked': sorted(blocked | (set(activities) if global_stop else set())), 'errors': []}

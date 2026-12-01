@@ -7,6 +7,7 @@
   "required": ["contract_version", "mission_id", "state", "objective", "source_refs", "dependencies", "scope", "acceptance_criteria", "steps", "roles", "quality_gates", "risk", "complexity", "context_budget", "economy_policy", "resilience"],
   "properties": {
     "contract_version": {"const": "1.0"},
+    "continuity": {"$ref": "#/$defs/continuity"},
     "mission_id": {"type": "string", "minLength": 1},
     "state": {"const": "proposed"},
     "objective": {"type": "string", "minLength": 1},
@@ -38,5 +39,6 @@
     "resilience": {"type": "object", "additionalProperties": false, "required": ["checkpoint_required", "ownership_claims", "isolated_worktree_required"],
       "properties": {"checkpoint_required": {"const": true}, "isolated_worktree_required": {"const": true},
                      "ownership_claims": {"type": "array", "items": {"type": "object"}}}}
-  }
+  },
+  "$defs": {"continuity": {"type":"object","additionalProperties":false,"required":["version","criteria","activities"],"properties":{"version":{"const":"1.0"},"criteria":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","acceptance_index","required"],"properties":{"id":{"type":"string","minLength":1},"acceptance_index":{"type":"integer","minimum":0},"required":{"type":"boolean"}}}},"activities":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","depends_on","criteria","scope","required"],"properties":{"id":{"type":"string","minLength":1},"depends_on":{"type":"array","items":{"type":"string"}},"criteria":{"type":"array","items":{"type":"string"}},"scope":{"type":"array","items":{"type":"string"}},"required":{"type":"boolean"}}}}}}}
 }
