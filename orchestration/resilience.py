@@ -330,21 +330,127 @@ def failure_fingerprint(failure):
     return hashlib.sha256(json.dumps(fields, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
 
-def retry_admission(failures, activity_id, round_id, repaired_ref=None, global_stop=False):
-    """Permit one retry only after a new repair reference; a global stop always wins."""
+def retry_admission(failures, activity_id, round_id, repaired_ref=None, global_stop=False, claims=()):
+    """Permit one evidence-backed retry, bound to the failed attempt's round."""
     if global_stop:
         return {'decision': 'defer', 'attempt': None, 'why': 'global stop'}
-    prior = [f for f in failures if f.get('activity_id') == activity_id and f.get('round_id') == round_id]
-    attempts = sorted({f.get('attempt', 0) for f in prior})
+    prior = [f for f in failures if f.get('activity_id') == activity_id]
     if not prior:
-        return {'decision': 'admit', 'attempt': 1, 'why': 'initial attempt'}
-    retries = max(0, len(attempts) - 1)
-    if retries >= 1:
-        return {'decision': 'circuit_open', 'attempt': None, 'why': 'retry limit reached for this activity and round'}
+        return {'decision': 'defer', 'attempt': None, 'why': 'failed activity has no failure evidence'}
+    rounds = {f.get('round_id') for f in prior}
+    if len(rounds) != 1 or round_id not in rounds:
+        return {'decision': 'circuit_open', 'attempt': None, 'why': 'retry round is not bound to the recorded failure'}
+    attempts = sorted({f.get('attempt', 0) for f in prior if isinstance(f.get('attempt'), int)})
+    if not attempts:
+        return {'decision': 'defer', 'attempt': None, 'why': 'failure attempt is missing'}
+    if max(attempts) >= 2:
+        return {'decision': 'circuit_open', 'attempt': None, 'why': 'retry limit reached for this activity'}
+    # The claim is written before work starts. Count an admitted retry even if no
+    # follow-up snapshot has been recorded yet, so concurrent keys cannot race it.
+    retry_claims = [c for c in claims if c.get('activity_id') == activity_id and c.get('attempt', 0) > max(attempts)]
+    if retry_claims:
+        return {'decision': 'circuit_open', 'attempt': None, 'why': 'retry already claimed; record its result before another attempt'}
     refs = {f.get('repair_ref') for f in prior}
-    if not repaired_ref or repaired_ref in refs:
+    if not isinstance(repaired_ref, str) or not repaired_ref.strip() or repaired_ref in refs:
         return {'decision': 'defer', 'attempt': None, 'why': 'new repair evidence required'}
     return {'decision': 'admit', 'attempt': max(attempts) + 1, 'why': 'new repair evidence recorded'}
+
+
+def continuity_snapshot_errors(plan, snapshot, mission_scope, mission_digest, claims=()):
+    """Validate a journal snapshot against the canonical mission and its evidence."""
+    errors = []
+    if not isinstance(snapshot, dict):
+        return ['continuity snapshot: expected object']
+    from validate import validate
+    schema_errors = validate('continuity_snapshot', snapshot)
+    if schema_errors: return ['continuity snapshot schema: ' + error for error in schema_errors]
+    errors += continuity_errors(plan, len(plan.get('criteria', [])), mission_scope)
+    if snapshot.get('suspended') and not (snapshot.get('checkpoint_ref') and snapshot.get('checkpoint_digest')):
+        errors.append('continuity snapshot: suspension requires checkpoint reference and digest')
+    digest = snapshot.get('checkpoint_digest')
+    if digest is not None and (not isinstance(digest, str) or len(digest) != 64 or any(ch not in '0123456789abcdef' for ch in digest)):
+        errors.append('continuity snapshot: checkpoint digest must be a 64-character SHA-256 value')
+    activities = snapshot.get('activities')
+    if not isinstance(activities, list):
+        return ['continuity snapshot: activities must be a list']
+    ids = [a.get('id') for a in activities if isinstance(a, dict)]
+    expected = {a['id'] for a in plan.get('activities', [])}
+    if len(ids) != len(activities) or len(ids) != len(set(ids)) or set(ids) != expected:
+        errors.append('continuity snapshot: activity inventory differs from mission plan')
+    if snapshot.get('plan_version') != plan.get('version'):
+        errors.append('continuity snapshot: plan version differs from mission')
+    if snapshot.get('mission_digest') != mission_digest:
+        errors.append('continuity snapshot: mission digest differs from canonical mission')
+    evidence = snapshot.get('evidence')
+    if not isinstance(evidence, list):
+        errors.append('continuity snapshot: evidence inventory must be a list')
+        evidence = []
+    observed = {item.get('ref') for item in evidence if isinstance(item, dict) and item.get('status') == 'observed' and isinstance(item.get('ref'), str) and item.get('ref')}
+    states = {}
+    failures = snapshot['failures']
+    for failure in failures:
+        if failure['evidence_ref'] not in observed:
+            errors.append(f"continuity snapshot: failure {failure['id']} lacks observed evidence")
+    for activity in activities:
+        if not isinstance(activity, dict):
+            continue
+        aid, status, attempt = activity.get('id'), activity.get('status'), activity.get('attempt')
+        states[aid] = activity
+        if not isinstance(attempt, int) or isinstance(attempt, bool) or attempt < 0:
+            errors.append(f'continuity snapshot: {aid} has invalid attempt')
+        if isinstance(attempt, int) and attempt > 1 and status in ('running', 'passed', 'failed'):
+            claim = next((c for c in claims if c.get('activity_id') == aid and c.get('attempt') == attempt), None)
+            if not claim or claim.get('repair_ref') not in observed:
+                errors.append(f'continuity snapshot: retry attempt for {aid} lacks an admitted claim and observed repair evidence')
+        if status in ('passed', 'failed', 'waived', 'not_applicable'):
+            ref = activity.get('evidence_ref')
+            if not isinstance(ref, str) or ref not in observed:
+                errors.append(f'continuity snapshot: {aid} terminal state lacks observed evidence')
+        if status == 'failed' and not any(f['activity_id'] == aid and f['attempt'] == attempt for f in failures):
+            errors.append(f'continuity snapshot: {aid} failed state lacks a failure record')
+    by_id = {a['id']: a for a in plan.get('activities', [])}
+    if any(blocker['activity_id'] not in expected for blocker in snapshot['local_blockers']):
+        errors.append('continuity snapshot: local blocker references unknown activity')
+    for aid, activity in states.items():
+        if activity.get('status') in ('running', 'passed') and any(states.get(dep, {}).get('status') not in ('passed', 'waived', 'not_applicable') for dep in by_id.get(aid, {}).get('depends_on', [])):
+            errors.append(f'continuity snapshot: {aid} advanced before dependencies')
+    blocked = {b.get('activity_id') for b in snapshot.get('local_blockers', []) if isinstance(b, dict)}
+    changed = True
+    while changed:
+        changed = False
+        for item in plan.get('activities', []):
+            if item['id'] not in blocked and any(dep in blocked for dep in item.get('depends_on', [])):
+                blocked.add(item['id']); changed = True
+    if any(states.get(aid, {}).get('status') in ('running', 'passed') for aid in blocked):
+        errors.append('continuity snapshot: local blocker descendant is active or passed')
+    if (snapshot.get('global_blockers') or snapshot.get('suspended')) and any(a.get('status') == 'running' for a in activities if isinstance(a, dict)):
+        errors.append('continuity snapshot: global stop contains a running activity')
+    return errors
+
+
+def continuity_snapshot_transition_errors(previous, current):
+    """Reject rollback and prevent terminal completed work from being reopened."""
+    old = {a['id']: a for a in previous.get('activities', []) if isinstance(a, dict) and 'id' in a}
+    new = {a['id']: a for a in current.get('activities', []) if isinstance(a, dict) and 'id' in a}
+    errors = []
+    terminal = {'passed', 'waived', 'not_applicable'}
+    rank = {'pending': 0, 'running': 1, 'blocked': 2, 'suspended': 2, 'uncertain': 2, 'failed': 3,
+            'passed': 4, 'waived': 4, 'not_applicable': 4}
+    for aid, before in old.items():
+        after = new.get(aid)
+        if after is None:
+            errors.append(f'continuity snapshot: activity removed: {aid}'); continue
+        old_attempt, new_attempt = before.get('attempt', 0), after.get('attempt', 0)
+        old_status, new_status = before.get('status'), after.get('status')
+        if isinstance(new_attempt, int) and isinstance(old_attempt, int) and new_attempt < old_attempt:
+            errors.append(f'continuity snapshot: attempt moved backwards for {aid}')
+        if old_status in terminal and (new_status != old_status or new_attempt != old_attempt):
+            errors.append(f'continuity snapshot: completed activity is immutable: {aid}')
+        elif new_attempt == old_attempt and rank.get(new_status, -1) < rank.get(old_status, -1):
+            errors.append(f'continuity snapshot: status moved backwards for {aid}')
+        elif old_status == 'failed' and new_attempt > old_attempt and new_status not in ('running', 'passed', 'failed'):
+            errors.append(f'continuity snapshot: retry transition is invalid for {aid}')
+    return errors
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)

@@ -34,9 +34,25 @@ Synthetic, sanitized fixtures model the incident reports; they do not access Sin
 - Real incident replay against Sinali/macOS evidence was not repeated. Stripe E1 is outside EC-01 and was not touched.
 - EC5 and EC6 remain NOT RUN and require separate operational authorization.
 
-## Validation
+## Independent review corrections (2026-12-01)
 
-Final validation on this worktree and revision before commit:
+The Claude review of `df6b4a0` identified F1–F5 as local corrections. This checkpoint records their implementation and evidence; it is not a second independent review.
+
+- **F1/F2 — retry admission:** retries require a recorded failure for the same activity and round, a new repair reference present in observed snapshot evidence, and no prior retry claim. The failed attempt's round is authoritative; caller-chosen new rounds do not reset the breaker. Concurrent retry claims serialize and only the first can be admitted.
+- **F3 — monotonic snapshots:** snapshots must retain the full mission activity inventory, cannot move attempts/status backward, and cannot mutate or reopen `passed`, `waived`, or `not_applicable` work.
+- **F4 — trusted writes:** `continuity.recorded` requires the canonical mission document (including via CLI `--mission-file`) and validates the snapshot schema, mission digest, activity inventory, dependency ordering, blocker propagation, failed-record linkage, and observed evidence before writing. The same checks run before claims consume persisted state.
+- **F5 — journal recovery:** an incomplete final JSONL record is copied byte-for-byte to `events.jsonl.corrupt-<sha256>` before the journal is atomically repaired. Valid prior records remain in order. Claims stay blocked until a complete validated snapshot references every quarantine file for every affected mission. If the damaged bytes do not identify a mission, recovery remains globally blocked for manual review. Corruption in an earlier record fails closed.
+- **Validator counterproofs:** new behavioral cases exercise all four findings from the independent mutation probe: mission digest mismatch; terminal state without observed evidence; activity advanced before dependencies; active/passed descendant of a local blocker. These assertions directly require each guard's error.
+- **F6 wording:** `validate_execution_for_mission` checks checkpoint reference linkage and SHA-256 text shape only. It does not compare that digest with a checkpoint chain. A cryptographic chain check must use the checkpoint-chain verifier; this validator does not claim to perform it.
+- **F7 (deferred EC5/EC6):** claims have no expiry/release lifecycle, and `running`/`uncertain` work has no operational recovery owner transfer. The native Traycer lifecycle remains untested here.
+- **F8 (residual local limitation):** failure fingerprints with none of the stable fields (`category`, `phase`, `environment`, `symptom`) still collide on the empty-field digest. Generic non-continuity idempotency keys still return the first event without comparing payloads.
+- **F9 (residual local limitation):** the `required` flags on criteria and activities remain informational; optional activities are still treated like required activities in readiness and completion.
+
+These residual limitations are documented and were not expanded into this F1–F5 correction scope.
+
+## Validation at original checkpoint `df6b4a0`
+
+The initial EC-01 implementation reported the following before the independent review corrections:
 
 - `python3 -m unittest discover -s tests -p 'test_*.py' -q`: 361 passed, 0 failed, 0 skipped.
 - `python3 -m py_compile *.py intel/*.py`: passed.
@@ -44,3 +60,16 @@ Final validation on this worktree and revision before commit:
 - `git diff --check`: passed.
 
 Fresh provider aggregate at closeout: Codex ambient 4% short-window / 66% weekly, reset times reported by Traycer; initial sample was 0% / 65%. This account-level delta is not attributable solely to the task. Incremental paid cost: R$ 0. Runtime duration and individually attributable usage: unavailable. Human interventions: none after the original authorization. Disk at closeout: 13 GiB free; no cleanup performed.
+
+## Correction validation
+
+On the corrected worktree, before the F1–F5 commit:
+
+- `python3 -m unittest discover -s tests -p 'test_*.py' -q`: 368 passed, 0 failed, 0 skipped.
+- `python3 -m py_compile *.py intel/*.py tests/*.py`: passed.
+- `python3 jarvis.py smoke`: 7/7 steps passed.
+- Continuity snapshot schema JSON parse and `git diff --check`: passed.
+- Mutation probes removed each of the four `validate_execution_for_mission` guards in isolated temporary copies; all four corresponding counterproof assertions failed as intended. No mutant touched this worktree.
+- The full suite includes the retry, rollback, evidence, recovery, and validator counterproofs plus resilience regressions.
+
+Fresh Codex ambient telemetry before closeout: 6% short-window / 67% weekly. Disk: 14 GiB free (93% occupied); no cleanup performed. Account-wide usage cannot be attributed solely to this task; paid cost remains R$ 0.

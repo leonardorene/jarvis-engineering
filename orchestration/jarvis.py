@@ -15,6 +15,7 @@ import re
 import shutil
 import sys
 import tempfile
+import re
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -43,15 +44,146 @@ def home_dir(arg=None):
 
 
 # ---- events -----------------------------------------------------------------------------------------------------------
-def emit(home, etype, mission_id, data=None, now=None):
+def _fsync_dir(path):
+    fd = os.open(str(path), os.O_RDONLY)
+    try: os.fsync(fd)
+    finally: os.close(fd)
+
+
+def _atomic_write(path, content):
+    path = Path(path); fd, tmp = tempfile.mkstemp(prefix=f'.{path.name}.', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'wb') as f: f.write(content); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, path); _fsync_dir(path.parent)
+    finally:
+        if os.path.exists(tmp): os.unlink(tmp)
+
+
+def _recovery_marker(home): return Path(home) / 'events.recovery-required.json'
+
+
+def _quarantine_tail(home, valid_prefix, tail):
+    """Durably retain an incomplete final JSONL record before repairing its journal."""
+    path = Path(home) / 'events.jsonl'
+    digest = hashlib.sha256(tail).hexdigest()
+    backup = Path(home) / f'events.jsonl.corrupt-{digest}'
+    if backup.exists() and backup.read_bytes() != tail:
+        raise ValueError('journal quarantine digest collision; refusing recovery')
+    if not backup.exists():
+        fd = os.open(str(backup), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, 'wb') as f: f.write(tail); f.flush(); os.fsync(f.fileno())
+        _fsync_dir(backup.parent)
+    marker = _recovery_marker(home)
+    try: state = json.loads(marker.read_text()) if marker.exists() else {'quarantined': [], 'missions': [], 'resolved': [], 'unknown_mission': False}
+    except (OSError, ValueError, KeyError, TypeError): raise ValueError('journal recovery marker is corrupt; refusing recovery')
+    for line in valid_prefix.splitlines():
+        if not line.strip(): continue
+        event = json.loads(line)
+        if event.get('type') in ('continuity.recorded', 'continuity.claimed'):
+            state['missions'] = sorted(set(state.get('missions', [])) | {event['mission']})
+    match = re.search(rb'"mission"\s*:\s*"([^"\\]*)"', tail)
+    if match:
+        state['missions'] = sorted(set(state.get('missions', [])) | {match.group(1).decode('utf-8')})
+    else:
+        state['unknown_mission'] = True
+    refs = state.get('quarantined', [])
+    if backup.name not in refs:
+        refs.append(backup.name)
+        state['quarantined'] = refs
+    _atomic_write(marker, json.dumps(state, sort_keys=True).encode() + b'\n')
+    _atomic_write(path, valid_prefix)
+
+
+def _load_events_locked(home):
+    path = Path(home) / 'events.jsonl'
+    if not path.exists(): return []
+    raw = path.read_bytes()
+    chunks = raw.splitlines(keepends=True)
+    events_out, valid = [], bytearray()
+    for index, chunk in enumerate(chunks):
+        has_newline = chunk.endswith(b'\n')
+        line = chunk[:-1] if has_newline else chunk
+        if line.endswith(b'\r'): line = line[:-1]
+        if not line.strip():
+            valid.extend(chunk); continue
+        try:
+            event = json.loads(line)
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            if index == len(chunks) - 1 and not has_newline:
+                _quarantine_tail(home, bytes(valid), chunk)
+                return _load_events_locked(home)
+            raise ValueError(f'journal corruption before final record at line {index + 1}') from exc
+        if not isinstance(event, dict) or not {'v', 'seq', 'at', 'type', 'mission', 'data'} <= event.keys():
+            raise ValueError(f'journal event shape invalid at line {index + 1}')
+        if event['seq'] != len(events_out) + 1:
+            raise ValueError(f'journal sequence invalid at line {index + 1}')
+        if not isinstance(event['data'], dict) or not isinstance(event['mission'], str):
+            raise ValueError(f'journal event payload invalid at line {index + 1}')
+        events_out.append(event); valid.extend(chunk)
+    if raw and not raw.endswith(b'\n'):
+        _atomic_write(path, bytes(valid) + b'\n')
+    return events_out
+
+
+def _acknowledge_recovery(home, mission_id):
+    marker = _recovery_marker(home)
+    if not marker.exists(): return
+    state = json.loads(marker.read_text())
+    if state.get('unknown_mission'):
+        raise ValueError('quarantined tail has no recoverable mission ID; manual journal review required')
+    missions = set(state.get('missions', []))
+    if mission_id not in missions:
+        raise ValueError('recovery snapshot mission is not in the quarantined journal scope')
+    resolved = set(state.get('resolved', [])); resolved.add(mission_id)
+    if missions <= resolved:
+        marker.unlink(); _fsync_dir(marker.parent)
+    else:
+        state['resolved'] = sorted(resolved)
+        _atomic_write(marker, json.dumps(state, sort_keys=True).encode() + b'\n')
+
+
+def emit(home, etype, mission_id, data=None, now=None, mission_contract=None):
     if etype not in EVENT_TYPES: raise ValueError(f'unknown event type {etype}')
     if etype == 'stage.completed' and (data or {}).get('stage') not in STAGES: raise ValueError('unknown stage')
     need = {'agent.state': ('agent_id', 'state')}.get(etype, ())
     if missing := [k for k in need if k not in (data or {})]: raise ValueError(f'{etype} requires {missing}')
     path = Path(home) / 'events.jsonl'
+    if etype == 'continuity.recorded':
+        from validate import validate
+        if not isinstance(mission_contract, dict) or mission_contract.get('mission_id') != mission_id:
+            raise ValueError('continuity.recorded requires the matching canonical mission contract')
+        mission_errors = validate('mission', mission_contract)
+        if mission_errors or not mission_contract.get('continuity'):
+            raise ValueError('invalid continuity mission: ' + '; '.join(mission_errors or ['mission has no continuity plan']))
     with (Path(home) / 'events.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # seq read + append must be atomic across processes; ponytail: POSIX only
-        prior = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+        prior = _load_events_locked(home)
+        if etype == 'continuity.recorded':
+            from resilience import continuity_snapshot_errors
+            claims = [e['data'] for e in prior if e['mission'] == mission_id and e['type'] == 'continuity.claimed']
+            snapshot_errors = continuity_snapshot_errors(mission_contract['continuity'], (data or {}).get('snapshot'), mission_contract['scope'], providers.mission_digest(mission_contract), claims)
+            if snapshot_errors: raise ValueError('invalid continuity snapshot: ' + '; '.join(snapshot_errors))
+        marker = _recovery_marker(home)
+        quarantined = []
+        recovery_state = {}
+        if marker.exists():
+            try:
+                recovery_state = json.loads(marker.read_text())
+                quarantined = recovery_state['quarantined']
+            except (OSError, ValueError, KeyError, TypeError): raise ValueError('journal recovery marker is corrupt; refusing to append')
+            for ref in quarantined:
+                if not isinstance(ref, str) or Path(ref).name != ref:
+                    raise ValueError('quarantined journal reference is invalid; refusing recovery acknowledgement')
+                backup = Path(home) / ref
+                if not backup.is_file() or hashlib.sha256(backup.read_bytes()).hexdigest() != ref.rsplit('-', 1)[-1]:
+                    raise ValueError('quarantined journal evidence is missing or changed; refusing recovery acknowledgement')
+        if etype == 'continuity.recorded':
+            if quarantined and recovery_state.get('unknown_mission'):
+                raise ValueError('quarantined tail has no recoverable mission ID; manual journal review required')
+            if quarantined and mission_id not in recovery_state.get('missions', []):
+                raise ValueError('recovery snapshot mission is not in the quarantined journal scope')
+            if quarantined and not set(quarantined) <= set((data or {}).get('snapshot', {}).get('recovery_refs', [])):
+                raise ValueError('recovery snapshot must explicitly reference every quarantined journal tail')
         idem = (data or {}).get('idempotency_key')
         if etype == 'continuity.recorded' and not idem: raise ValueError('continuity.recorded requires idempotency_key')
         if idem:
@@ -59,19 +191,24 @@ def emit(home, etype, mission_id, data=None, now=None):
             if old:
                 if etype == 'continuity.recorded' and old['data'] != (data or {}): raise ValueError('idempotency key reused with different continuity state')
                 return old
+        if etype == 'continuity.recorded':
+            from resilience import continuity_snapshot_transition_errors
+            previous = next((e['data']['snapshot'] for e in reversed(prior) if e['mission'] == mission_id and e['type'] == etype), None)
+            if previous:
+                changes = continuity_snapshot_transition_errors(previous, (data or {}).get('snapshot'))
+                if changes: raise ValueError('continuity snapshot rollback: ' + '; '.join(changes))
         seq = len(prior) + 1
         ev = {'v': EVENT_VERSION, 'seq': seq, 'at': now or _now(), 'type': etype, 'mission': mission_id, 'data': data or {}}
         with path.open('a') as f: f.write(json.dumps(ev, sort_keys=True) + '\n'); f.flush(); os.fsync(f.fileno())
+        if etype == 'continuity.recorded' and quarantined: _acknowledge_recovery(home, mission_id)
     return ev
 
 
 def events(home, mission=None):
     path = Path(home) / 'events.jsonl'
     evs = []
-    if path.exists():
-        with (Path(home) / 'events.lock').open('a') as lock:
-            fcntl.flock(lock, fcntl.LOCK_SH); lines = path.read_text().splitlines()
-        evs = [json.loads(l) for l in lines if l.strip()]
+    with (Path(home) / 'events.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX); evs = _load_events_locked(home)
     return [e for e in evs if mission is None or e['mission'] == mission]
 
 
@@ -95,18 +232,18 @@ def mission_state(home, mission):
     return st
 
 
-def record_continuity(home, mission, snapshot, idempotency_key):
+def record_continuity(home, mission_contract, snapshot, idempotency_key):
     """Append an idempotent continuity snapshot to the existing event journal."""
-    if not isinstance(snapshot, dict): raise ValueError('snapshot must be an object')
+    if not isinstance(mission_contract, dict) or not isinstance(snapshot, dict): raise ValueError('canonical mission contract and snapshot must be objects')
     if snapshot.get('suspended') and not (snapshot.get('checkpoint_ref') and snapshot.get('checkpoint_digest')):
         raise ValueError('suspended execution requires a checkpoint reference and digest')
-    return emit(home, 'continuity.recorded', mission, {'idempotency_key': idempotency_key, 'snapshot': snapshot})
+    return emit(home, 'continuity.recorded', mission_contract['mission_id'], {'idempotency_key': idempotency_key, 'snapshot': snapshot}, mission_contract=mission_contract)
 
 
 def claim_continuity_activity(home, mission, activity_id, round_id, idempotency_key, ownership_observation=None, worktree=None, repaired_ref=None, now=None):
     """Atomically claim one eligible activity; same-key resume is idempotent, competing owners defer."""
     from intel.readiness import continuity_eligibility
-    from resilience import can_claim, retry_admission
+    from resilience import can_claim, continuity_snapshot_errors, retry_admission
     from validate import validate
     errors = validate('mission', mission)
     if errors or not mission.get('continuity'): return {'decision':'blocked','why':'invalid or legacy mission contract'}
@@ -126,7 +263,9 @@ def claim_continuity_activity(home, mission, activity_id, round_id, idempotency_
     path = Path(home) / 'events.jsonl'
     with (Path(home) / 'events.lock').open('a') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        prior = [json.loads(line) for line in path.read_text().splitlines() if line.strip()] if path.exists() else []
+        prior = _load_events_locked(home)
+        if _recovery_marker(home).exists():
+            return {'decision':'blocked','why':'journal tail quarantined; record a validated full snapshot before resuming'}
         mine = [e for e in prior if e['mission'] == mission['mission_id']]
         replay = next((e for e in mine if e['type'] == 'continuity.claimed' and e['data'].get('idempotency_key') == idempotency_key), None)
         if replay:
@@ -138,9 +277,13 @@ def claim_continuity_activity(home, mission, activity_id, round_id, idempotency_
         snapshot = {}
         for event in mine:
             if event['type'] == 'continuity.recorded': snapshot = event['data'].get('snapshot', snapshot)
+        if snapshot:
+            snapshot_errors = continuity_snapshot_errors(mission['continuity'], snapshot, mission['scope'], providers.mission_digest(mission), [e['data'] for e in mine if e['type'] == 'continuity.claimed'])
+            if snapshot_errors: return {'decision':'blocked','why':'journal snapshot is invalid','details':snapshot_errors}
         if snapshot and snapshot.get('mission_digest') != providers.mission_digest(mission):
             return {'decision':'blocked','why':'checkpoint mission digest differs from the current plan'}
         states = {a['id']: a['status'] for a in snapshot.get('activities', [])}
+        failed_state = states.get(activity_id) == 'failed'
         entry = next((a for a in mission['continuity']['activities'] if a['id'] == activity_id), None)
         if entry is None: return {'decision':'blocked','why':'unknown activity'}
         for e in mine:
@@ -148,15 +291,21 @@ def claim_continuity_activity(home, mission, activity_id, round_id, idempotency_
             if states.get(activity_id) not in ('passed','failed','blocked','waived','not_applicable'):
                 return {'decision':'defer','why':'activity already claimed','claim':e}
         failures = snapshot.get('failures', [])
-        if states.get(activity_id) == 'failed':
-            retry = retry_admission(failures, activity_id, round_id, repaired_ref, bool(snapshot.get('global_blockers')) or snapshot.get('suspended'))
+        prior_claims = [e['data'] for e in mine if e['type'] == 'continuity.claimed' and e['data'].get('activity_id') == activity_id]
+        if failed_state:
+            observed_refs = {item['ref'] for item in snapshot.get('evidence', []) if item.get('status') == 'observed'}
+            if repaired_ref not in observed_refs:
+                return {'decision':'defer','attempt':None,'why':'repair reference is not observed in the validated snapshot'}
+            retry = retry_admission(failures, activity_id, round_id, repaired_ref, bool(snapshot.get('global_blockers')) or snapshot.get('suspended'), prior_claims)
             if retry['decision'] != 'admit': return retry
         state = dict(snapshot); state['activities'] = states
-        if states.get(activity_id) == 'failed': state['activities'][activity_id] = 'pending'
+        if failed_state: state['activities'][activity_id] = 'pending'
         admission = continuity_eligibility(mission['continuity'], state, mission['scope'])
         if admission['errors'] or activity_id not in admission['eligible']:
             return {'decision':'defer','why':'activity is not eligible','details':admission}
-        attempt = 1 + sum(1 for e in mine if e['type'] == 'continuity.claimed' and e['data'].get('activity_id') == activity_id and e['data'].get('round_id') == round_id)
+        attempt = retry['attempt'] if failed_state else 1 + sum(1 for e in mine if e['type'] == 'continuity.claimed' and e['data'].get('activity_id') == activity_id and e['data'].get('round_id') == round_id)
+        if failed_state and attempt != retry['attempt']:
+            return {'decision':'circuit_open','attempt':None,'why':'retry attempt already claimed'}
         ev = {'v':EVENT_VERSION,'seq':len(prior)+1,'at':now or _now(),'type':'continuity.claimed','mission':mission['mission_id'],
               'data':{'activity_id':activity_id,'round_id':round_id,'attempt':attempt,'idempotency_key':idempotency_key,'repair_ref':repaired_ref,'mission_digest':providers.mission_digest(mission),'worktree':worktree}}
         with path.open('a') as f: f.write(json.dumps(ev,sort_keys=True)+'\n'); f.flush(); os.fsync(f.fileno())
@@ -344,7 +493,7 @@ def main(argv=None):
     p.add_argument('--home')
     sub = p.add_subparsers(dest='cmd', required=True)
     sub.add_parser('doctor'); sub.add_parser('compat'); sub.add_parser('smoke'); sub.add_parser('routing-history')
-    e = sub.add_parser('emit'); e.add_argument('type'); e.add_argument('mission'); e.add_argument('--data', default='{}')
+    e = sub.add_parser('emit'); e.add_argument('type'); e.add_argument('mission'); e.add_argument('--data', default='{}'); e.add_argument('--mission-file', help='canonical mission contract required for continuity.recorded')
     m = sub.add_parser('mission'); m.add_argument('mission')
     q = sub.add_parser('claim'); q.add_argument('mission_file'); q.add_argument('activity'); q.add_argument('round_id'); q.add_argument('idempotency_key'); q.add_argument('--repair-ref'); q.add_argument('--claims-file', required=True); q.add_argument('--worktree', required=True)
     h = sub.add_parser('health'); h.add_argument('analysis', help='JSON from `jarvis intel analyze`')
@@ -358,7 +507,14 @@ def main(argv=None):
     if a.cmd == 'doctor': out = doctor(Path(a.home) if a.home else None)
     elif a.cmd == 'compat': out = compat()
     elif a.cmd == 'smoke': out = smoke()
-    elif a.cmd == 'emit': out = emit(home_dir(a.home), a.type, a.mission, json.loads(a.data))
+    elif a.cmd == 'emit':
+        payload = json.loads(a.data)
+        if a.type == 'continuity.recorded':
+            if not a.mission_file: raise SystemExit('continuity.recorded requires --mission-file with the canonical mission JSON')
+            contract = json.loads(Path(a.mission_file).read_text())
+            if contract.get('mission_id') != a.mission: raise SystemExit('continuity mission ID must match --mission-file')
+            out = record_continuity(home_dir(a.home), contract, payload.get('snapshot'), payload.get('idempotency_key'))
+        else: out = emit(home_dir(a.home), a.type, a.mission, payload)
     elif a.cmd == 'mission': out = mission_state(home_dir(a.home), a.mission)
     elif a.cmd == 'claim': out = claim_continuity_activity(home_dir(a.home), json.loads(Path(a.mission_file).read_text()), a.activity, a.round_id, a.idempotency_key, json.loads(Path(a.claims_file).read_text()), a.worktree, a.repair_ref)
     elif a.cmd == 'routing-history': out = routing_history(home_dir(a.home))

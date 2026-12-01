@@ -223,7 +223,7 @@ class ContinuityTests(unittest.TestCase):
         failures=[{'activity_id':'work','round_id':'r1','attempt':1,'category':'test','symptom':'failed','id':'f1'},
                   {'activity_id':'work','round_id':'r1','attempt':1,'category':'test','symptom':'failed','id':'f2'}]
         self.assertEqual(len(continuity_failures(failures)),1)
-        self.assertEqual(retry_admission([], 'work','r1')['decision'],'admit')
+        self.assertEqual(retry_admission([], 'work','r1')['decision'],'defer')
         self.assertEqual(retry_admission(failures,'work','r1')['decision'],'defer')
         failures[0]['repair_ref']='patch/1'; failures[1]['repair_ref']='patch/1'
         self.assertEqual(retry_admission(failures,'work','r1','patch/2')['attempt'],2)

@@ -58,7 +58,7 @@ def validate(kind, data, now=None):
         if c is not None:
             ids = [a['id'] for a in c['activities']]
             if len(ids) != len(set(ids)): errors.append('continuity: duplicate activity state')
-            if c['suspended'] and not (c['checkpoint_ref'] and c['checkpoint_digest']): errors.append('continuity: suspension requires a verified checkpoint reference and digest')
+            if c['suspended'] and not (c['checkpoint_ref'] and c['checkpoint_digest']): errors.append('continuity: suspension requires a checkpoint reference and digest')
             if any(b['activity_id'] not in ids for b in c['local_blockers']): errors.append('continuity: blocker references unknown activity')
             if data['state'] == 'complete' and (c['global_blockers'] or c['local_blockers'] or any(a['status'] not in ('passed','waived','not_applicable') for a in c['activities'])):
                 errors.append('continuity: completion has open blockers or activities')
