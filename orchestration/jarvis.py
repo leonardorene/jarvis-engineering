@@ -331,7 +331,7 @@ def main(argv=None):
             import traycer_shadow
             from continuity_journal import ContinuityJournal
             capture = json.loads(Path(a.capture).read_text())
-            if a.cmd == 'inspect-traycer': out = traycer_shadow.inspect_capture(capture)
+            if a.cmd == 'inspect-traycer': out = traycer_shadow.inspect_package(capture) if isinstance(capture, dict) and 'package' in capture else traycer_shadow.inspect_capture(capture)
             else: out = traycer_shadow.shadow_route(json.loads(Path(a.request).read_text()), capture, json.loads(Path(a.model_map).read_text()), a.evidence_root, ContinuityJournal(a.journal_dir))
         except (ValueError, OSError, TypeError, KeyError, AttributeError):
             out = {'status': 'BLOCKED', 'authorizes_execution': False, 'reason': 'unreadable_shadow_input'}
