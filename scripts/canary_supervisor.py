@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Bounded POSIX process-group supervisor for an explicitly authorized command.
+
+A private guardian remains the group leader until cleanup; no shell, retry,
+or provider authorization is performed here. New sessions/process groups can
+escape this mechanism. This is not a sandbox or a full process-tree audit.
+"""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import select
+import signal
+import subprocess
+import sys
+import time
+
+
+def _worker(fd, argv):
+    # Keep the leader alive even after the command has exited, so the parent
+    # can safely signal the group before reaping the guardian.
+    try:
+        child = subprocess.Popen(argv, stdin=subprocess.DEVNULL, shell=False)
+        result = {"returncode": child.wait()}
+    except OSError:
+        result = {"launch_failed": True}
+    try:
+        os.write(fd, (json.dumps(result) + "\n").encode("ascii"))
+    finally:
+        os.close(fd)
+    while True:
+        signal.pause()
+
+
+def _members(pgid):
+    """Return live group members only, without names/arguments. Zombies cannot run."""
+    result = subprocess.run(["/bin/ps", "-axo", "pid=,pgid=,stat="],
+                            capture_output=True, text=True, timeout=2, check=True)
+    live = []
+    for line in result.stdout.splitlines():
+        fields = line.split()
+        if len(fields) != 3:
+            raise ValueError("unrecognized_process_table")
+        pid, group, status = fields
+        if int(group) == pgid and not status.startswith("Z"):
+            live.append(int(pid))
+    return live
+
+
+def supervise(argv, *, timeout=60.0, grace=3.0):
+    """Exactly one command. Return a conservative result, not a launch permit."""
+    if (not isinstance(argv, (list, tuple)) or not argv
+            or not all(isinstance(x, str) and "\x00" not in x for x in argv)
+            or not argv[0] or not isinstance(timeout, (float, int))
+            or not math.isfinite(timeout) or not 0 < timeout <= 60
+            or not isinstance(grace, (float, int))
+            or not math.isfinite(grace) or not 0 <= grace <= 3):
+        raise ValueError("invalid_supervisor_request")
+    out = {"status": "BLOCKED", "reason": "unknown", "command_returncode": None,
+           "timed_out": False, "group_quiescent": False, "launch_attempts": 0,
+           "authorizes_execution": False, "containment_proven": False}
+    readfd, writefd = os.pipe()
+    guardian = None
+    result = None
+    interrupted = False
+    try:
+        out["launch_attempts"] = 1
+        guardian = subprocess.Popen(
+            [sys.executable, "-I", str(Path(__file__).resolve()), "_worker",
+             str(writefd), *argv],
+            pass_fds=(writefd,), start_new_session=True, shell=False,
+            stdin=subprocess.DEVNULL)
+        os.close(writefd)
+        writefd = None
+        ready, _, _ = select.select([readfd], [], [], timeout)
+        if not ready:
+            out.update(timed_out=True, reason="command_timeout")
+        else:
+            raw = os.read(readfd, 1024)
+            result = json.loads(raw)
+            if (not isinstance(result, dict) or set(result) != {"returncode"}
+                    or type(result["returncode"]) is not int):
+                out["reason"] = "command_launch_or_protocol_failed"
+            else:
+                out["command_returncode"] = result["returncode"]
+                live = _members(guardian.pid)
+                if any(pid != guardian.pid for pid in live):
+                    out["reason"] = "residual_group_members_after_command_exit"
+                elif result["returncode"] != 0:
+                    out["reason"] = "command_failed"
+                else:
+                    out["reason"] = "command_completed"
+    except KeyboardInterrupt:
+        interrupted = True
+        out["reason"] = "interrupted"
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        out["reason"] = "supervisor_or_observation_failed"
+    finally:
+        if writefd is not None:
+            os.close(writefd)
+        os.close(readfd)
+        if guardian is not None:
+            # Do not poll/wait the guardian before signalling: retaining the
+            # unreaped leader protects the group identity during cleanup.
+            clean = True
+            if out["reason"] != "command_completed":
+                try:
+                    os.killpg(guardian.pid, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                except OSError:
+                    clean = False
+                time.sleep(grace)
+            try:
+                os.killpg(guardian.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            except OSError:
+                clean = False
+            try:
+                guardian.wait(timeout=3)
+                deadline = time.monotonic() + 2
+                while True:
+                    live = _members(guardian.pid)
+                    if not live or time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.05)
+                out["group_quiescent"] = clean and not live
+            except (OSError, ValueError, subprocess.SubprocessError):
+                out["group_quiescent"] = False
+            if not out["group_quiescent"]:
+                out["reason"] = "group_cleanup_unverified"
+    if (not interrupted and out["reason"] == "command_completed"
+            and out["group_quiescent"]):
+        out["status"] = "COMPLETED"
+    return out
+
+
+def main():
+    if len(sys.argv) >= 4 and sys.argv[1] == "_worker":
+        _worker(int(sys.argv[2]), sys.argv[3:])
+        return 1
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--timeout", type=float, default=60)
+    parser.add_argument("command", nargs=argparse.REMAINDER)
+    args = parser.parse_args()
+    command = args.command
+    if not command or command[0] != "--":
+        parser.error("explicit -- followed by command required")
+    try:
+        out = supervise(command[1:], timeout=args.timeout)
+    except ValueError:
+        parser.error("invalid supervisor request")
+    # Only the summary is JSON; the child may write to its inherited stdout
+    # and stderr. Keep both streams local and private for native use.
+    print(json.dumps(out, sort_keys=True))
+    return 0 if out["status"] == "COMPLETED" else 124 if out["timed_out"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
