@@ -13,11 +13,11 @@ import re
 import subprocess
 
 import providers
-from traycer_shadow import inspect_capture, NATIVE_EFFORTS
+from traycer_shadow import inspect_capture, NATIVE_EFFORTS, _ms
 
 MAX_OUTPUT = 1024 * 1024
 TIMEOUT = 20
-HARNESSES = {"claude", "claude-code", "codex", "copilot"}
+HARNESSES = {"claude", "codex", "copilot"}
 
 
 def _now():
@@ -87,10 +87,10 @@ def _catalog(data, provider):
 
 
 def collect(binary, harness, *, runner=subprocess.run, clock=_now):
-    """One-shot, three reads, no retries or live registry promotion."""
+    """One-shot, at most four reads; one bounded profile-cache reconciliation."""
     out = {"status": "BLOCKED", "proof_class": "unattested_cli_shadow",
            "authorizes_execution": False, "dispatch_attempted": False,
-           "reads": [], "observation": None,
+           "reads": [], "observation": None, "profile_rereads": 0,
            "policy_precedence": "owner_role_policy_over_advisory_global_guide"}
     try:
         if harness not in HARNESSES:
@@ -99,14 +99,59 @@ def collect(binary, harness, *, runner=subprocess.run, clock=_now):
         if p not in ("claude", "codex", "copilot"):
             raise ValueError("unsupported_provider")
         data = {}
-        for q in ("models", "profiles", "limits"):
+        metadata = {}
+        def query(q):
             data[q], meta = read(binary, q, harness, runner=runner, clock=clock)
+            metadata[q] = meta
             out["reads"].append(meta)
-        row = {"provider": p, "harness": p, "checked_at": out["reads"][-1]["fetch_at"],
-               "source_ref": "cli-shadow:" + out["reads"][-1]["stdout_sha256"],
-               "models_text": _catalog(data["models"], p), "profiles": data["profiles"],
-               "rate_limits": data["limits"]}
-        observation = inspect_capture(row, clock())
+        query("models")
+        models = _catalog(data["models"], p)
+        query("limits")
+        query("profiles")
+        def inspect():
+            # Bind quota sample to its ORIGINAL fetch, never to the later
+            # profile reread. All invocation receipts remain in reads.
+            limits_meta = metadata["limits"]
+            row = {"provider": p, "harness": p, "checked_at": limits_meta["fetch_at"],
+                   "source_ref": "cli-shadow:" + limits_meta["stdout_sha256"],
+                   "models_text": models, "profiles": data["profiles"],
+                   "rate_limits": data["limits"]}
+            observation = inspect_capture(row, clock())
+            if p != "copilot":
+                profiles = data["profiles"]
+                ambient = [x for x in profiles.get("profiles", []) if isinstance(x, dict)
+                           and x.get("selection") == {"kind": "ambient"}]
+                if len(ambient) == 1:
+                    # Missing timestamps never count as a match.
+                    if "usageUpdatedAt" not in ambient[0]:
+                        observation.update(status="BLOCKED", windows={})
+                        observation["gaps"].append("profile_sample_missing")
+                    else:
+                        profile_sample = _ms(ambient[0]["usageUpdatedAt"])
+                        profile_fetch = providers._aware(metadata["profiles"]["fetch_at"])
+                        if profile_sample > profile_fetch:
+                            observation.update(status="BLOCKED", windows={})
+                            observation["gaps"].append("profile_sample_postdates_fetch")
+            return observation
+        observation = inspect()
+        # Only a structurally valid, older profile cache can trigger this
+        # single reread. A newer sample cannot be reconciled with old quota
+        # by rereading profiles; other failures are not retried.
+        if (p != "copilot" and observation["status"] == "BLOCKED"
+                and "profile_and_quota_sample_mismatch" in observation["gaps"]
+                and "profile_sample_postdates_fetch" not in observation["gaps"]):
+            profiles = data["profiles"]["profiles"]
+            ambient = [x for x in profiles if isinstance(x, dict)
+                       and x.get("selection") == {"kind": "ambient"}]
+            quota_sample = _ms(data["limits"]["usageUpdatedAt"])
+            quota_fetch = providers._aware(metadata["limits"]["fetch_at"])
+            profile_sample = _ms(ambient[0]["usageUpdatedAt"])
+            now = clock()
+            if (profile_sample < quota_sample <= quota_fetch <= now
+                    and (now - quota_sample).total_seconds() < providers.POLICY["observation_max_age_seconds"]):
+                out["profile_rereads"] = 1
+                query("profiles")
+                observation = inspect()
         observation.pop("valid_until", None)
         observation["proof_class"] = "unattested_cli_shadow"
         observation["native_identity_verified"] = False
