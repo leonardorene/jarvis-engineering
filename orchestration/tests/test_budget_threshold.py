@@ -72,21 +72,23 @@ class CheckTests(unittest.TestCase):
 
     def test_closing_room_rule_on_each_window_with_boundary(self):  # margin 2 + closing reserve 1 = 3 p.p. of headroom required
         for w, other in (('five_hour', 'weekly'), ('weekly', 'five_hour')):
-            ok = budget_check(self.plan(), [{w: 77, other: 10}, {w: 77, other: 12}])  # headroom exactly 3, spent 2: room left 3
+            boundary = 77 if w == 'five_hour' else 92
+            ok = budget_check(self.plan(), [{w: boundary, other: 10}, {w: boundary, other: 12}])
             self.assertEqual(ok['decision'], 'continue', w)
-            r = budget_check(self.plan(), [{w: 77.1, other: 10}, {w: 77.1, other: 12}])
+            r = budget_check(self.plan(), [{w: boundary + .1, other: 10}, {w: boundary + .1, other: 12}])
             self.assertEqual(r['decision'], 'close', w); self.assertIn(w, r['reason'])
 
     def test_window_binding_before_threshold_on_each_window(self):  # headroom < threshold - spent
         for w, other in (('five_hour', 'weekly'), ('weekly', 'five_hour')):
-            self.assertEqual(budget_check(self.plan(), [{w: 75, other: 10}, {w: 75, other: 10}])['decision'], 'continue', w)  # 5 == 5 - 0
-            r = budget_check(self.plan(), [{w: 76, other: 10}, {w: 76, other: 10}])  # 4 < 5, but >= 3
+            boundary = 75 if w == 'five_hour' else 90
+            self.assertEqual(budget_check(self.plan(), [{w: boundary, other: 10}, {w: boundary, other: 10}])['decision'], 'continue', w)
+            r = budget_check(self.plan(), [{w: boundary + 1, other: 10}, {w: boundary + 1, other: 10}])
             self.assertEqual(r['decision'], 'defer', w); self.assertIn(w, r['reason'])
 
     def test_reset_never_masks_a_breach_on_the_other_window(self):  # F-B
         self.assertEqual(budget_check(self.plan(), [{'five_hour': 30, 'weekly': 40}, {'five_hour': 2, 'weekly': 50}])['decision'], 'close')
-        self.assertEqual(budget_check(self.plan(), [{'five_hour': 30, 'weekly': 85}, {'five_hour': 2, 'weekly': 85}])['decision'], 'close')
-        self.assertEqual(budget_check(self.plan(), [{'five_hour': 30, 'weekly': 78}, {'five_hour': 2, 'weekly': 78}])['decision'], 'close')
+        self.assertEqual(budget_check(self.plan(), [{'five_hour': 30, 'weekly': 93}, {'five_hour': 2, 'weekly': 93}])['decision'], 'close')
+        self.assertEqual(budget_check(self.plan(), [{'five_hour': 30, 'weekly': 93}, {'five_hour': 2, 'weekly': 93}])['decision'], 'close')
         self.assertEqual(budget_check(self.plan(), [{'weekly': 30, 'five_hour': 40}, {'weekly': 2, 'five_hour': 50}])['decision'], 'close')
 
     def test_forged_or_inconsistent_plan_closes(self):  # F-C

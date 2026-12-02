@@ -132,7 +132,7 @@ class LegacyProtectionInvariants(Base):
                 r = rec(name, used=10); r['quota'].update(state='exhausted', used_percent=None); self.blocked(r)
                 r = rec(name, used=10); r['quota']['origin'] = 'telemetry_cached'; self.blocked(r)
                 r = rec(name, used=10); r['quota']['valid_until'] = '2026-11-29T19:19:00Z'; self.blocked(r)
-                r = rec(name, used=10); r['budget']['windows'][1]['used_percent'] = 85; self.blocked(r)  # weekly dominant
+                r = rec(name, used=10); r['budget']['windows'][1]['used_percent'] = 95; self.blocked(r)  # weekly ceiling
                 r = rec(name, used=10); r['budget']['windows'][0]['used_percent'] = 85; self.blocked(r)  # five_hour dominant (also conflicts with quota)
                 r = rec(name, used=10); r['budget']['windows'][0]['used_percent'] = 30; self.blocked(r, structural=True)  # conflicting percentages
                 r = rec(name, used=10); r['quota']['used_percent'] = None; self.blocked(r, structural=True)

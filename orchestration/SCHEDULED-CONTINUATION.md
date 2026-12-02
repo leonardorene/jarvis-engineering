@@ -5,7 +5,7 @@ Purpose: resume one bounded validation task at a chosen time, without a permanen
 ## Prepare
 
 1. Confirm the exact task, workspace, recipient agent, allowed actions, cost ceiling and stop conditions in a short mission file.
-2. Refresh provider telemetry immediately before scheduling. Keep at least 20% of each provider's quota in reserve. If eligibility is unknown or stale, do not schedule provider work.
+2. Refresh provider telemetry immediately before scheduling. Apply `provider-policy.json`: 5% on percentage-native weekly windows and 20% on short windows and legacy quota. At 90% weekly used, defer new work without a verified complete-increment plan; at 95%, suspend new execution. If eligibility is unknown or stale, do not schedule provider work. Security suspensions remain in force.
 3. Create one launchd user-agent plist with a unique label, one `StartCalendarInterval`, `RunAtLoad=false`, and no `KeepAlive`. Point stdout/stderr at a private log directory with restrictive permissions.
 4. The launcher must atomically create a `fired.lock` marker before delivering exactly one resume message. If the marker exists, exit without delivery. It must not retry or start another provider.
 5. Load the one-shot job only after checking the rendered plist, script, mission file and destination. Record the scheduled time and expected provider reserve.

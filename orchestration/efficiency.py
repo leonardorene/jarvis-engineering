@@ -13,7 +13,8 @@ from validate import ROOT
 
 REGISTRY = json.loads((ROOT / 'contracts/model-capabilities.json').read_text())
 POLICY = json.loads((ROOT / 'contracts/efficiency-policy.json').read_text())
-RESERVE = json.loads((ROOT / 'contracts/provider-policy.json').read_text())['reserve_percent']  # single source of truth
+PROVIDER_POLICY = json.loads((ROOT / 'contracts/provider-policy.json').read_text())
+RESERVE = PROVIDER_POLICY['short_window_reserve_percent']  # legacy default for an unspecified window
 TIERS = ['low', 'medium', 'high']
 FIELDS = ('task_id', 'agent_id', 'provider', 'model', 'reasoning', 'tokens_input', 'tokens_output', 'context_tokens',
           'elapsed_seconds', 'outcome', 'rework_cycles', 'human_interventions', 'origin')
@@ -161,7 +162,7 @@ def budget_check(plan, readings, reserve=None):
     """In-flight stop decision for a plan from `budget_threshold`. `readings`: [{'five_hour': used, 'weekly': used}, ...] oldest first,
     readings[0] being the baseline at the start of the increment. Returns 'continue', 'defer' or 'close', checked in this order:
     plan forged or inconsistent -> close ('invalid plan'); plan not viable -> close; missing/invalid reading -> defer; then on EVERY
-    window, before any reset is considered: a consecutive rise above the jump margin -> close (sudden jump); headroom to the 20% account
+    window, before any reset is considered: a consecutive rise above the jump margin -> close (sudden jump); headroom to each window's account
     reserve below jump_margin + closing_reserve -> close (the next jump could cross the reserve before closing); then a window going
     down (reset) -> defer, the baseline no longer measures this work; spent (largest per-window rise since the baseline) at the
     threshold -> close (the threshold never exceeds the cap); headroom of any window below threshold - spent -> defer (that window,
@@ -173,7 +174,8 @@ def budget_check(plan, readings, reserve=None):
     if not isinstance(readings, (list, tuple)) or not readings or any(
             not isinstance(r, dict) or any(not _pp(r.get(w)) or not 0 <= r[w] <= 100 for w in BUDGET_WINDOWS) for r in readings):
         return out('defer', 'reading incomplete or invalid')
-    headroom = {w: 100 - reserve - readings[-1][w] for w in BUDGET_WINDOWS}
+    headroom = {w: 100 - (PROVIDER_POLICY['reserve_percent'] if w == 'weekly' and reserve == RESERVE else reserve)
+                - readings[-1][w] for w in BUDGET_WINDOWS}
     for w in BUDGET_WINDOWS:
         if any(b[w] - a[w] > plan['jump_margin'] for a, b in zip(readings, readings[1:])): return out('close', f'{w} sudden jump above the margin')
         if headroom[w] < plan['jump_margin'] + plan['closing_reserve']: return out('close', f'{w} closing room to the account reserve exhausted')
@@ -186,9 +188,9 @@ def budget_check(plan, readings, reserve=None):
     return out('continue', 'below stop threshold', spent)
 
 
-def plan_budget(complexity, remaining_percent, reserve=None):
+def plan_budget(complexity, remaining_percent, reserve=None, window='five_hour'):
     """Admit only when remaining quota stays above the operational reserve; unknown remaining quota is never admitted."""
-    reserve = RESERVE if reserve is None else reserve
+    reserve = (PROVIDER_POLICY['reserve_percent'] if window == 'weekly' else RESERVE) if reserve is None else reserve
     tokens = POLICY['task_budget_tokens'][complexity]
     if remaining_percent is None: return {'admit': False, 'why': 'quota unknown', 'task_budget_tokens': tokens, 'reserve_percent': reserve}
     if remaining_percent < reserve:  # same boundary as providers._usable: exactly the reserve left still preserves it
@@ -197,9 +199,9 @@ def plan_budget(complexity, remaining_percent, reserve=None):
             'spendable_percent': remaining_percent - reserve}
 
 
-def project_quota(samples, reserve=None):
+def project_quota(samples, reserve=None, window='five_hour'):
     """samples: [(epoch_seconds, used_percent)] fresh readings of one window. Linear burn needs enough points; else None."""
-    reserve = RESERVE if reserve is None else reserve
+    reserve = (PROVIDER_POLICY['reserve_percent'] if window == 'weekly' else RESERVE) if reserve is None else reserve
     pts = sorted(samples)
     if len(pts) < POLICY['min_samples_for_projection'] or pts[-1][0] == pts[0][0]:
         return {'projected': False, 'why': 'insufficient samples'}

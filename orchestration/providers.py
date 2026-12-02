@@ -255,6 +255,33 @@ def _window_left(w):
     return 100 - w['used_percent'] if w['unit'] == 'percent_of_window' else 100 * (w['limit'] - w['used']) / w['limit']
 
 
+def window_reserve(kind):
+    """The weekly percentage reserve is distinct from every shorter window's existing limit."""
+    return POLICY['reserve_percent'] if kind == 'weekly' else POLICY['short_window_reserve_percent']
+
+
+def weekly_budget_decision(used_percent, increment_percent=None, latency_margin_percent=None,
+                           closing_percent=None, mission_reserve_percent=0, suspended=False):
+    """Conservative admission guidance for a percentage-native weekly window; never clears a security suspension."""
+    if suspended: return {'decision': 'suspend', 'mode': 'suspended', 'reason': 'security or operator suspension'}
+    if not _num(used_percent) or not 0 <= used_percent <= 100:
+        return {'decision': 'defer', 'mode': 'unknown', 'reason': 'weekly reading invalid'}
+    if used_percent >= POLICY['weekly_suspend_percent']:
+        return {'decision': 'suspend', 'mode': 'suspended', 'reason': 'weekly ceiling reached; safety and checkpoint only'}
+    mode = ('normal' if used_percent < POLICY['weekly_economy_start_percent'] else
+            'economy' if used_percent < POLICY['weekly_full_budget_start_percent'] else 'bounded')
+    values = (increment_percent, latency_margin_percent, closing_percent, mission_reserve_percent)
+    if not _num(mission_reserve_percent) or mission_reserve_percent < 0:
+        return {'decision': 'defer', 'mode': mode, 'reason': 'mission reserve invalid'}
+    if mode == 'bounded' or any(v is not None for v in values[:3]):
+        if any(not _num(v) or v < 0 for v in values):
+            return {'decision': 'defer', 'mode': mode, 'reason': 'complete increment budget required'}
+        required = sum(values)
+        if used_percent + required > POLICY['weekly_suspend_percent']:
+            return {'decision': 'defer', 'mode': mode, 'reason': 'complete increment exceeds weekly capacity'}
+    return {'decision': 'admit', 'mode': mode, 'reason': 'weekly capacity available'}
+
+
 SAMPLE = 'provider sample'  # prefix of every reason raised by `sample_problems`
 RESERVE_REASON = 'inside the operational reserve'  # the only native reason under which remaining_percent still reports a number
 
@@ -305,8 +332,13 @@ def quota_view(rec, now):
             if _aware(w['resets_at']) <= now: why.append(f"{w['kind']}: window renewed since the observation"); continue
             evaluated += 1
             left = _window_left(w)
-            if left < POLICY['reserve_percent']:  # same boundary as the legacy quota: exactly the reserve left still preserves it
+            if left < window_reserve(w['kind']):  # exact reserve boundary remains usable
                 why.append(f"{w['kind']}: remaining {w['unit']} {RESERVE_REASON}"); exhausted = exhausted or left <= 0
+            if w['kind'] == 'weekly' and w['unit'] == 'percent_of_window' and w['used_percent'] >= POLICY['weekly_suspend_percent']:
+                why.append(f"weekly: {RESERVE_REASON}")
+            elif w['kind'] == 'weekly' and w['unit'] == 'percent_of_window':
+                decision = weekly_budget_decision(w['used_percent'])
+                if decision['decision'] != 'admit': why.append(f"weekly: {decision['reason']}")
         if evaluated != len(POLICY['native_windows'][provider_identity(rec['provider'])]) and not why: why.append('required windows were not all evaluated')
         if exhausted: view['state'] = 'exhausted'
     except (KeyError, TypeError, ValueError, OverflowError, AttributeError, ZeroDivisionError):
@@ -387,7 +419,7 @@ def _usable(rec, origins, now):
     if rec['availability']['state'] != 'usable': why.append('availability: not usable')
     why += [('budget: ' if native else 'quota: ') + r for r in q.get('reasons') or ()]
     lq = rec['quota']
-    if legacy and (lq['state'] != 'usable' or not _num(lq['used_percent']) or not 0 <= lq['used_percent'] <= 100 - POLICY['reserve_percent']):
+    if legacy and (lq['state'] != 'usable' or not _num(lq['used_percent']) or not 0 <= lq['used_percent'] <= 100 - POLICY['short_window_reserve_percent']):
         why.append('quota: exhausted or inside the operational reserve')
     return why
 

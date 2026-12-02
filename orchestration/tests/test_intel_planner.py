@@ -52,7 +52,7 @@ class PlannerTests(unittest.TestCase):
 
     def test_economy_policy_cost_reserve_and_rules(self):
         e = run()['missions']['SNL-3']['mission']['economy_policy']
-        self.assertEqual((e['additional_cost_brl'], e['reserve_percent']), (0, 20)); self.assertTrue(any('lowest sufficient' in r for r in e['rules']))
+        self.assertEqual((e['additional_cost_brl'], e['reserve_percent']), (0, 5)); self.assertTrue(any('lowest sufficient' in r for r in e['rules']))
 
     def test_provider_selection_is_deterministic_and_never_antigravity(self):
         sel = run()['missions']['SNL-3']['mission']['economy_policy']['provider_selection']

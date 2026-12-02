@@ -1,5 +1,7 @@
 # Route admission (increment A)
 
+The matrix below documents the v1.0 legacy quota gate. For percentage-native weekly windows in the v1.1 candidate, see [WEEKLY-BUDGET-POLICY.md](WEEKLY-BUDGET-POLICY.md); short windows retain this 20% gate.
+
 `jarvis route REGISTRY --mission MISSION.json --context CONTEXT.json [--event-mission ID]` calls `providers.admission`. It decides `admit` or `defer` for one canonical mission and never dispatches an agent. Every unknown, stale, malformed or conflicting input defers. Tests are in `tests/test_route_matrix.py` (rows below) and `tests/test_route_admission.py`.
 
 ## Inputs

@@ -1,6 +1,11 @@
 {
   "version": "1.0",
-  "reserve_percent": 20,
+  "reserve_percent": 5,
+  "short_window_reserve_percent": 20,
+  "weekly_economy_start_percent": 80,
+  "weekly_full_budget_start_percent": 90,
+  "weekly_suspend_percent": 95,
+  "weekly_policy_note": "Percent-of-window weekly budgets only. At 80-90 prioritize and conserve; at 90-95 new work needs a complete increment estimate including latency and closing margins. At 95 or above allow only safety and checkpoint preservation. Existing short-window, mission, concurrency, circuit-breaker and security gates remain binding. Native non-percent units are not converted. A security suspension is never lifted by budget headroom.",
   "origins": {
     "telemetry_fresh": "automatic Traycer reading whose valid_until is still in the future",
     "telemetry_cached": "automatic reading that is stale or marked cached; never sufficient for automatic routing",

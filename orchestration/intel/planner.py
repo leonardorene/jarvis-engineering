@@ -15,7 +15,7 @@ GATE_TITLES = {'contract': 'Check the documented contract', 'unit': 'Run focused
                'independent_review': 'Independent review by a separate executor'}
 ECONOMY_RULES = [
     'choose the lowest sufficient eligible model; defer when none is eligible',
-    f'keep the {PROVIDER_POLICY["reserve_percent"]}% operational reserve; never spend it',
+    f'keep the {PROVIDER_POLICY["reserve_percent"]}% weekly reserve and {PROVIDER_POLICY["short_window_reserve_percent"]}% short-window reserve; never spend them',
     'automatic routing only to providers with auto_enabled true',
     'quota pressure may defer or shrink context, never remove a required quality gate or acceptance criterion',
     'unmeasured tokens and time are reported as null, never estimated',
