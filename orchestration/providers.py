@@ -347,6 +347,27 @@ def quota_view(rec, now, weekly_plan=None):
     return view
 
 
+def native_percent_usage(rec):
+    """Read validated percentage windows centrally, retaining the stricter legacy
+    short-window reading. Data only; freshness, source and admission remain separate."""
+    if check_record(rec):
+        raise ValueError('invalid provider record')
+    ident = provider_identity(rec['provider'])
+    if POLICY['native_units'].get(ident) != 'percent_of_window' or 'budget' not in rec:
+        raise ValueError('native percentage windows required')
+    windows = rec['budget']['windows']
+    if any(w['unit'] != 'percent_of_window' for w in windows):
+        raise ValueError('native percentage observation unavailable')
+    used = {w['kind']: w['used_percent'] for w in windows}
+    if set(used) != {'five_hour', 'weekly'}:
+        raise ValueError('both native percentage windows required')
+    legacy = rec['quota']['used_percent']
+    if not _num(legacy) or not 0 <= legacy <= 100:
+        raise ValueError('legacy short-window observation unavailable')
+    used['five_hour'] = max(used['five_hour'], legacy)
+    return used
+
+
 def remaining_percent(rec, now=None):
     """Remaining budget in percent for consumers that plan from a percentage (e.g. `efficiency.plan_budget`): the minimum over the legacy
     quota (when it applies) and every native window. None when it cannot be read; callers must treat None as no budget. Never mixes units."""

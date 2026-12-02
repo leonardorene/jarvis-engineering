@@ -101,8 +101,7 @@ def evaluate(record, request, holds=(), now=None):
         if set(by_kind) != set(WINDOWS) or any(row["unit"] != "percent_of_window" for row in by_kind.values()):
             raise ValueError("both independent native percentage windows required")
         resets = {kind: _iso(by_kind[kind]["resets_at"]) for kind in WINDOWS}
-        used = {kind: _pp(by_kind[kind]["used_percent"]) for kind in WINDOWS}
-        used["five_hour"] = max(used["five_hour"], _pp(record["quota"]["used_percent"]))
+        used = {kind: _pp(value) for kind, value in providers.native_percent_usage(record).items()}
         pending = {kind: Decimal(0) for kind in WINDOWS}
         for hold in holds:
             if not isinstance(hold, dict) or set(hold) != HOLD_FIELDS:

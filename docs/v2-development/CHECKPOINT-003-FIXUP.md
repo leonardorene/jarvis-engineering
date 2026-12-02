@@ -1,0 +1,2 @@
+# Checkpoint 003 — CI correction
+CI 46784696129 failed on the existing central provider abstraction invariant; all other executed orchestration cases passed, with one historical differential skipped because the baseline commit was not reachable. The new capacity consumer had read the legacy short-window percentage directly. Move the native/legacy reading into providers.native_percent_usage, preserve the stricter reading and test it behaviorally. No gate or test weakened. New CI pending at commit time.

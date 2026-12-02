@@ -61,6 +61,12 @@ class CapacityTests(unittest.TestCase):
         self.check("defer", record(60, 80))
         self.check("capacity_candidate", record(60, 76))
 
+    def test_stricter_legacy_short_reading_is_not_discarded(self):
+        r = record(60, 76)
+        r["quota"]["used_percent"] = 76.5
+        self.assertEqual(providers.native_percent_usage(r)["five_hour"], 76.5)
+        self.check("defer", r)
+
     def test_plan_requires_two_complete_native_windows_and_margins(self):
         p = plan()
         del p["weekly"]
