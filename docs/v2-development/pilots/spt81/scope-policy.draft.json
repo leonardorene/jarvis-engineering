@@ -1,0 +1,42 @@
+{
+  "allowed_additions": [
+    "test/modules/home/spt81_localization_guard_test.dart",
+    "test/modules/home/student/pages/student_booking_details_page_test.dart"
+  ],
+  "allowed_modifications": [
+    "lib/l10n/app_en.arb",
+    "lib/l10n/app_es.arb",
+    "lib/l10n/app_fr.arb",
+    "lib/l10n/app_localizations.dart",
+    "lib/l10n/app_localizations_en.dart",
+    "lib/l10n/app_localizations_es.dart",
+    "lib/l10n/app_localizations_fr.dart",
+    "lib/l10n/app_localizations_pt.dart",
+    "lib/l10n/app_pt.arb",
+    "lib/modules/home/live_class/pages/live_class_page.dart",
+    "lib/modules/home/live_class/widgets/chat_widget.dart",
+    "lib/modules/home/live_class/widgets/class_controls.dart",
+    "lib/modules/home/live_class/widgets/teacher_wait_banner.dart",
+    "lib/modules/home/live_class/widgets/video_widget.dart",
+    "lib/modules/home/student/pages/student_booking_details_page.dart",
+    "lib/modules/home/student/pages/student_explore_teachers_page.dart",
+    "lib/modules/home/student/pages/student_home_page.dart",
+    "lib/modules/home/student/pages/student_teacher_profile_page.dart",
+    "lib/modules/home/teacher/pages/teacher_payments_page.dart",
+    "lib/modules/home/teacher/pages/teacher_settlement_detail_page.dart",
+    "lib/modules/home/teacher/widgets/settlement_status.dart",
+    "test/modules/home/live_class/live_class_page_test.dart",
+    "test/modules/home/live_class/teacher_wait_banner_test.dart",
+    "test/modules/home/student/pages/student_explore_desktop_test.dart",
+    "test/modules/home/student/pages/student_explore_teachers_page_test.dart",
+    "test/modules/home/student/pages/student_home_page_test.dart",
+    "test/modules/home/student/pages/student_home_web_layout_test.dart",
+    "test/modules/home/student/pages/student_teacher_profile_page_test.dart",
+    "test/modules/home/teacher/pages/teacher_payments_page_test.dart",
+    "test/modules/home/teacher/pages/teacher_settlement_detail_page_test.dart"
+  ],
+  "required_additions": [
+    "test/modules/home/spt81_localization_guard_test.dart"
+  ],
+  "required_modifications": []
+}

@@ -1,0 +1,150 @@
+{
+  "pilot_id": "spt81-ui-pilot-01",
+  "plan": {
+    "mission_id": "SPT-81",
+    "mission_digest": null,
+    "activities": [
+      {
+        "id": "ui-localization",
+        "depends_on": []
+      }
+    ],
+    "budget_cap_pp": {
+      "five_hour": null,
+      "weekly": null
+    },
+    "resource_requirements": {
+      "mission_digest": null,
+      "resources": [],
+      "dependencies": [],
+      "volumes": []
+    },
+    "quality_requirements": {
+      "ui-localization": [
+        {
+          "criterion": "ac-1",
+          "invariant": "All scoped app-owned user-facing labels in affected screens and Spanish student home use locale-specific ARB values; preserve API identifiers and user content.",
+          "tests": [
+            "spt81-widget-locales"
+          ],
+          "mutation_required": true
+        },
+        {
+          "criterion": "ac-2",
+          "invariant": "Server month/period is formatted in active locale from supported typed period data without changing financial semantics, dates or amounts.",
+          "tests": [
+            "spt81-period-locales"
+          ],
+          "mutation_required": true
+        },
+        {
+          "criterion": "ac-3",
+          "invariant": "A new hard-coded app-owned user-facing string in scoped UI is caught by a maintained lint or test.",
+          "tests": [
+            "spt81-l10n-guard"
+          ],
+          "mutation_required": true
+        },
+        {
+          "criterion": "gate:regression",
+          "invariant": "No new failing or skipped tests; compare exact baseline identities and error signatures, preserve all existing unrelated failures without hiding them.",
+          "tests": [
+            "spt81-focused",
+            "spt81-full"
+          ],
+          "mutation_required": false
+        },
+        {
+          "criterion": "gate:scope",
+          "invariant": "Exact approved tracked paths only; ARBs consistent across four locales, generated files reproducible; no production, payment or API logic changes.",
+          "tests": [
+            "spt81-scope",
+            "spt81-gen-l10n"
+          ],
+          "mutation_required": false
+        }
+      ]
+    },
+    "environment": "macos-flutter-3.41.2-offline",
+    "mission_scope": [
+      "lib/l10n/app_en.arb",
+      "lib/l10n/app_es.arb",
+      "lib/l10n/app_fr.arb",
+      "lib/l10n/app_localizations.dart",
+      "lib/l10n/app_localizations_en.dart",
+      "lib/l10n/app_localizations_es.dart",
+      "lib/l10n/app_localizations_fr.dart",
+      "lib/l10n/app_localizations_pt.dart",
+      "lib/l10n/app_pt.arb",
+      "lib/modules/home/live_class/pages/live_class_page.dart",
+      "lib/modules/home/live_class/widgets/chat_widget.dart",
+      "lib/modules/home/live_class/widgets/class_controls.dart",
+      "lib/modules/home/live_class/widgets/teacher_wait_banner.dart",
+      "lib/modules/home/live_class/widgets/video_widget.dart",
+      "lib/modules/home/student/pages/student_booking_details_page.dart",
+      "lib/modules/home/student/pages/student_explore_teachers_page.dart",
+      "lib/modules/home/student/pages/student_home_page.dart",
+      "lib/modules/home/student/pages/student_teacher_profile_page.dart",
+      "lib/modules/home/teacher/pages/teacher_payments_page.dart",
+      "lib/modules/home/teacher/pages/teacher_settlement_detail_page.dart",
+      "lib/modules/home/teacher/widgets/settlement_status.dart",
+      "test/modules/home/live_class/live_class_page_test.dart",
+      "test/modules/home/live_class/teacher_wait_banner_test.dart",
+      "test/modules/home/spt81_localization_guard_test.dart",
+      "test/modules/home/student/pages/student_booking_details_page_test.dart",
+      "test/modules/home/student/pages/student_explore_desktop_test.dart",
+      "test/modules/home/student/pages/student_explore_teachers_page_test.dart",
+      "test/modules/home/student/pages/student_home_page_test.dart",
+      "test/modules/home/student/pages/student_home_web_layout_test.dart",
+      "test/modules/home/student/pages/student_teacher_profile_page_test.dart",
+      "test/modules/home/teacher/pages/teacher_payments_page_test.dart",
+      "test/modules/home/teacher/pages/teacher_settlement_detail_page_test.dart"
+    ],
+    "roles": {
+      "root": null,
+      "executor": null,
+      "reviewer": null
+    }
+  },
+  "repository": "leonardorene/sinali--frontend",
+  "base_revision": "835e0ad81e86aaae0ca70487590c40efdb495722",
+  "checkout_id": null,
+  "generation": 1,
+  "scope": [
+    "lib/l10n/app_en.arb",
+    "lib/l10n/app_es.arb",
+    "lib/l10n/app_fr.arb",
+    "lib/l10n/app_localizations.dart",
+    "lib/l10n/app_localizations_en.dart",
+    "lib/l10n/app_localizations_es.dart",
+    "lib/l10n/app_localizations_fr.dart",
+    "lib/l10n/app_localizations_pt.dart",
+    "lib/l10n/app_pt.arb",
+    "lib/modules/home/live_class/pages/live_class_page.dart",
+    "lib/modules/home/live_class/widgets/chat_widget.dart",
+    "lib/modules/home/live_class/widgets/class_controls.dart",
+    "lib/modules/home/live_class/widgets/teacher_wait_banner.dart",
+    "lib/modules/home/live_class/widgets/video_widget.dart",
+    "lib/modules/home/student/pages/student_booking_details_page.dart",
+    "lib/modules/home/student/pages/student_explore_teachers_page.dart",
+    "lib/modules/home/student/pages/student_home_page.dart",
+    "lib/modules/home/student/pages/student_teacher_profile_page.dart",
+    "lib/modules/home/teacher/pages/teacher_payments_page.dart",
+    "lib/modules/home/teacher/pages/teacher_settlement_detail_page.dart",
+    "lib/modules/home/teacher/widgets/settlement_status.dart",
+    "test/modules/home/live_class/live_class_page_test.dart",
+    "test/modules/home/live_class/teacher_wait_banner_test.dart",
+    "test/modules/home/spt81_localization_guard_test.dart",
+    "test/modules/home/student/pages/student_booking_details_page_test.dart",
+    "test/modules/home/student/pages/student_explore_desktop_test.dart",
+    "test/modules/home/student/pages/student_explore_teachers_page_test.dart",
+    "test/modules/home/student/pages/student_home_page_test.dart",
+    "test/modules/home/student/pages/student_home_web_layout_test.dart",
+    "test/modules/home/student/pages/student_teacher_profile_page_test.dart",
+    "test/modules/home/teacher/pages/teacher_payments_page_test.dart",
+    "test/modules/home/teacher/pages/teacher_settlement_detail_page_test.dart"
+  ],
+  "owner": null,
+  "environment": "macos-flutter-3.41.2-offline",
+  "baseline_manifest": null
+}
