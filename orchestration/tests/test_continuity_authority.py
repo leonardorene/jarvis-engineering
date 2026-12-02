@@ -24,6 +24,8 @@ class AuthorityTests(unittest.TestCase):
                      "activities": [{"id": "a", "depends_on": []},
                                     {"id": "b", "depends_on": ["a"]},
                                     {"id": "c", "depends_on": []}]}
+        self.resource = {"id": "worktree", "kind": "worktree", "target": "fixture:worktree", "owner": "fixture-agent", "generation": 1}
+        self.plan.update(environment="fixture", resource_requirements={"mission_digest": self.plan["mission_digest"], "resources": [self.resource], "dependencies": ["python"], "volumes": [{"id": "disk", "peak_bytes": 7, "floor_bytes": 10}]}, quality_requirements={i: [{"criterion": i, "invariant": "fixture:" + i, "tests": ["test_fixture.A.test_one"], "mutation_required": False}] for i in ("a", "b", "c")})
         self.identity = {"repository": "fixture/repo", "host": "fixture-host",
                          "checkout_id": "checkout-1", "worktree": "/fixture/tree",
                          "owner": "fixture-agent", "generation": 1, "revision": "b" * 40,
@@ -36,6 +38,10 @@ class AuthorityTests(unittest.TestCase):
         self.authority = OfflineAuthority(self.journal, self.root, self.observe, lambda: NOW)
         self.checkpoint = self.artifact("checkpoint.txt", "initial")
         self.proof = self.artifact("result.txt", "fixture result")
+        self.run_proof = self.artifact("run.json", "fixture test evidence")
+        self.review_proof = self.artifact("review.json", "fixture review evidence")
+        self.resource_free = 20
+        self.quality_pass = True
         self.assertEqual(self.call("publish", "publish", manifest=self.checkpoint)["decision"], "published")
         self.assertEqual(reserve(self.journal, "r1", self.plan["mission_digest"], self.record,
                                  budget_plan(), NOW)["decision"], "held")
@@ -45,11 +51,24 @@ class AuthorityTests(unittest.TestCase):
         return {name: artifact_digest(self.root, name)}
 
     def observe(self, operation, identity, activity, request, checkpoint):
+        resources = {"source": "trusted_offline_fixture", "mission_digest": self.plan["mission_digest"],
+                     "checked_at": "2026-11-29T19:15:00Z", "valid_until": "2026-11-29T19:30:00Z",
+                     "resources": [{**self.resource, "exclusive_verified": True, "state": "ready"}],
+                     "dependencies": [{"id": "python", "status": "PASS"}],
+                     "volumes": [{"id": "disk", "free_bytes": self.resource_free}],
+                     "auth": {"status": "PASS", "noninteractive": True, "read_only_probe": True},
+                     "containment": {"status": "PASS", "mandatory": True, "descendant_escape_blocked": True, "forbidden_destinations_blocked": True}}
+        quality = {"source": "trusted_offline_fixture", "revision": self.identity["revision"], "environment": "fixture",
+                   "executor": self.identity["owner"], "suite_verdict": "PASS", "exit_code": 0,
+                   "collected_ids": ["test_fixture.A.test_one"],
+                   "executed": [{"id": "test_fixture.A.test_one", "status": "passed" if self.quality_pass else "skipped", "assertions_executed": 1}],
+                   "run_manifest": self.run_proof, "criteria": [{"criterion": activity, "invariant": "fixture:" + str(activity), "status": "passed", "tests": ["test_fixture.A.test_one"]}],
+                   "review": {"reviewer": "fixture-reviewer", "status": "passed", "revision": self.identity["revision"], "environment": "fixture", "checked_at": "2026-11-29T19:15:00Z", "valid_until": "2026-11-29T19:30:00Z", "manifest": self.review_proof}}
         return {"identity": self.identity, "source": "trusted_offline_fixture",
                 "checked_at": "2026-11-29T19:15:00Z",
                 "valid_until": "2026-11-29T19:30:00Z",
                 "provider_record": self.record, "request_digest": digest(request),
-                "checkpoint_digest": digest(checkpoint), **self.flags}
+                "checkpoint_digest": digest(checkpoint), "resources": resources, "quality_evidence": quality, **self.flags}
 
     def call(self, op, key, **kw):
         result = self.authority.apply(self.plan, op, key, kw.pop("identity", self.identity), **kw)
@@ -165,8 +184,16 @@ class AuthorityTests(unittest.TestCase):
 
     def test_second_mission_cannot_claim_shared_account(self):
         self.claim()
-        plan2 = {"mission_id": "m2", "mission_digest": "c" * 64, "budget_cap_pp": {"five_hour": 12, "weekly": 12},
-                 "activities": [{"id": "a", "depends_on": []}]}
+        plan2 = {**self.plan, "mission_id": "m2", "mission_digest": "c" * 64,
+                 "activities": [{"id": "a", "depends_on": []}],
+                 "resource_requirements": {**self.plan["resource_requirements"], "mission_digest": "c" * 64},
+                 "quality_requirements": {"a": self.plan["quality_requirements"]["a"]}}
+        original_observe = self.authority.observe
+        def observe(*args):
+            fact = original_observe(*args)
+            fact["resources"]["mission_digest"] = plan2["mission_digest"]
+            return fact
+        self.authority.observe = observe
         self.assertEqual(self.authority.apply(plan2, "publish", "pub", self.identity,
                                              manifest=self.checkpoint)["decision"], "published")
         self.assertEqual(reserve(self.journal, "r2", plan2["mission_digest"], self.record,
@@ -236,6 +263,24 @@ class AuthorityTests(unittest.TestCase):
         self.finish_failed()
         state = project(self.journal.read(), self.plan)
         self.assertTrue(state["activities"]["a"]["circuit_open"])
+
+    def test_resource_and_quality_contracts_are_runtime_consumers(self):
+        self.resource_free = 16
+        self.assertEqual(self.call("reserve", "claim-a", activity="a", reservation_id="r1")["reason"],
+                         "resource_gate_not_passed")
+        self.resource_free = 20
+        claim = self.claim()
+        self.assertEqual(self.consume(claim)["decision"], "start_recorded")
+        self.quality_pass = False
+        self.assertEqual(self.call("finish", "finish", activity="a", claim_id=claim,
+                                   verdict="passed", manifest=self.proof)["reason"], "quality_gate_not_passed")
+        self.quality_pass = True
+        self.assertEqual(self.call("finish", "finish", activity="a", claim_id=claim,
+                                   verdict="passed", manifest=self.proof)["decision"], "recorded")
+        self.assertEqual(reserve(self.journal, "r2", self.plan["mission_digest"], self.record,
+                                 budget_plan(), NOW)["decision"], "held")
+        (self.root / "review.json").write_text("changed")
+        self.assertEqual(self.call("reserve", "claim-b", activity="b", reservation_id="r2")["decision"], "reject")
 
     def test_plan_change_and_cycle_rejected(self):
         changed = copy.deepcopy(self.plan)

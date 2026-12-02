@@ -19,6 +19,8 @@ from continuity_journal import JournalError
 import budget_capacity
 import providers
 import recovery_policy
+import resource_policy
+import quality_gate
 
 IDENTITY = {"repository", "host", "checkout_id", "worktree", "owner",
             "generation", "revision", "scope", "provider", "account_id"}
@@ -61,7 +63,7 @@ def identity_ok(value):
 
 def graph(plan):
     """Validate an immutable activity DAG; do not accept caller snapshots."""
-    if not isinstance(plan, dict) or set(plan) != {"mission_id", "mission_digest", "activities", "budget_cap_pp"}:
+    if not isinstance(plan, dict) or set(plan) != {"mission_id", "mission_digest", "activities", "budget_cap_pp", "resource_requirements", "quality_requirements", "environment"}:
         raise ValueError("invalid plan")
     if not ident(plan["mission_id"]) or not sha(plan["mission_digest"]):
         raise ValueError("invalid mission identity")
@@ -70,6 +72,11 @@ def graph(plan):
         raise ValueError("complete cumulative mission caps required")
     if any(budget_capacity._pp(v) <= 0 for v in caps.values()):
         raise ValueError("mission caps must be positive")
+    resource_requirements = plan["resource_requirements"]
+    if (not isinstance(resource_requirements, dict)
+            or resource_requirements.get("mission_digest") != plan["mission_digest"]
+            or not isinstance(plan["environment"], str) or not plan["environment"].strip()):
+        raise ValueError("resource and environment binding required")
     rows = plan["activities"]
     if not isinstance(rows, list) or not rows:
         raise ValueError("empty activity graph")
@@ -84,6 +91,10 @@ def graph(plan):
         deps[row["id"]] = set(d)
     if any(not d <= deps.keys() for d in deps.values()):
         raise ValueError("unknown dependency")
+    quality = plan["quality_requirements"]
+    if (not isinstance(quality, dict) or set(quality) != set(deps)
+            or any(not isinstance(v, list) or not v for v in quality.values())):
+        raise ValueError("quality matrix required for every activity")
     remaining = dict(deps)
     while remaining:
         ready = {i for i, d in remaining.items() if not d}
@@ -180,13 +191,15 @@ def project(events, plan):
                 raise ValueError("invalid result history")
             activity["state"] = p["verdict"]
             if op == "finish":
-                activity["result_manifest"] = p["manifest"]
+                activity["result_manifest"] = p.get("accepted_manifest", p["manifest"])
             if p["verdict"] != "passed":
                 state["failures"].append(p)
                 activity["last_failure"] = p
                 if (activity["claim"]["attempt"] >= 2 or p["verdict"] == "uncertain"
                         or p.get("failure_kind") in recovery_policy.SECURITY):
                     activity["circuit_open"] = True
+                if p.get("failure_kind") in recovery_policy.SECURITY:
+                    state["stopped"] = True
         elif op == "invalidate":
             if activity["state"] != "passed":
                 raise ValueError("invalid proof history")
@@ -295,6 +308,28 @@ class OfflineAuthority:
                             return answer("defer", "process_not_quiescent")
                         verify_manifest(self.root, manifest)
                     details = {"request_digest": digest(stable)}
+                    if verdict == "passed":
+                        quality = observation.get("quality_evidence")
+                        quality_result = quality_gate.assess(
+                            plan["quality_requirements"][activity], quality,
+                            revision=identity["revision"], environment=plan["environment"],
+                            executor=identity["owner"], verify=lambda m: verify_manifest(self.root, m), now=now)
+                        if quality_result["verdict"] != "PASS":
+                            return answer("defer", "quality_gate_not_passed", quality=quality_result)
+                        accepted = dict(manifest)
+                        proof_manifests = [quality["run_manifest"], quality["review"]["manifest"]]
+                        proof_manifests += [row["mutation"]["manifest"] for row in quality["criteria"]
+                                            if row.get("mutation") is not None
+                                            and any(req["criterion"] == row["criterion"] and req["mutation_required"]
+                                                    for req in plan["quality_requirements"][activity])]
+                        for proof in proof_manifests:
+                            for path, expected in proof.items():
+                                if path in accepted and accepted[path] != expected:
+                                    return answer("reject", "conflicting_accepted_artifact")
+                                accepted[path] = expected
+                        verify_manifest(self.root, accepted)
+                        details["accepted_manifest"] = accepted
+                        details["quality_evidence"] = quality
                     if verdict == "failed":
                         kind = observation.get("failure_kind")
                         details["failure_kind"] = kind if isinstance(kind, str) and kind in recovery_policy.KINDS else "unknown"
@@ -327,15 +362,24 @@ class OfflineAuthority:
                 if any(observation.get(k) is not True for k in
                        ("ownership_verified", "isolation_verified", "resources_ready", "authorization_verified")):
                     return answer("defer", "operational_guards_unverified")
+                resource_result = resource_policy.assess(plan["resource_requirements"], observation.get("resources"), now)
+                if resource_result["verdict"] != "PASS":
+                    return answer("defer", "resource_gate_not_passed", resources=resource_result)
                 # Serialize active claims on this account; external work remains
                 # an integration gate. Reservations are never released here.
                 for other in state["activities"].values():
-                    if other is not entry and other["state"] in ("reserved", "running", "uncertain"):
+                    if other is not entry and (other["state"] in ("reserved", "running", "uncertain")
+                                               or (other["state"] == "failed" and other["last_failure"].get("effect") == "uncertain")):
                         return answer("defer", "another_activity_holds_claim")
                 # Other missions share the journal. Default to one active
                 # claim per provider/account and reject overlapping worktrees.
+                released = {e["payload"].get("reservation_event") for e in events if e["kind"] == budget_capacity.RELEASE}
                 terminal = {e["payload"].get("claim_id") for e in events
-                            if e["kind"] == PREFIX + "finish"}
+                            if e["kind"] == PREFIX + "finish"
+                            and (e["payload"].get("verdict") == "passed"
+                                 or e["payload"].get("effect") in ("not_started", "none_proven"))}
+                terminal |= {e["payload"]["claim_id"] for e in events if e["kind"] in CLAIM_KINDS
+                             and "budget:reserve:" + e["payload"]["reservation_id"] in released}
                 for event in events:
                     if event["kind"] not in CLAIM_KINDS:
                         continue
