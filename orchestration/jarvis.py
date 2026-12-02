@@ -31,7 +31,7 @@ EVENT_VERSION = '1.0'
 SUPPORTED_CONTRACTS = {'1.0'}
 EVENT_TYPES = ('mission.created', 'stage.completed', 'routing.decided', 'checkpoint.recorded', 'agent.state', 'mission.completed', 'mission.blocked')
 STAGES = ('discovery', 'context', 'readiness', 'planning', 'routing', 'delegation', 'checkpoint', 'recovery', 'validation', 'evidence', 'learning', 'recommendation')
-PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'continuity_journal.py', 'continuity_authority.py', 'discovery_gate.py', 'resource_policy.py', 'quality_gate.py', 'operations_intel.py', 'factory_plan.py', 'delegation_policy.py', 'evidence_handoff.py', 'paired_evaluation.py', 'strategy_experiments.py', 'skill_selection.py', 'role_router.py', 'traycer_adapter.py', 'traycer_shadow.py', 'traycer_cli_reader.py', 'hook_observations.py', 'hook_metadata.py', 'offline_demo.py', 'budget_capacity.py', 'recovery_policy.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
+PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'continuity_journal.py', 'continuity_authority.py', 'discovery_gate.py', 'resource_policy.py', 'quality_gate.py', 'operations_intel.py', 'factory_plan.py', 'delegation_policy.py', 'evidence_handoff.py', 'paired_evaluation.py', 'strategy_experiments.py', 'skill_selection.py', 'role_router.py', 'traycer_adapter.py', 'traycer_shadow.py', 'traycer_cli_reader.py', 'hook_observations.py', 'hook_metadata.py', 'manual_pilot.py', 'offline_demo.py', 'budget_capacity.py', 'recovery_policy.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
 
 
 def _now(): return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -283,6 +283,7 @@ def main(argv=None):
     q = sub.add_parser('inspect-traycer', help='Inspect reported native capture fields without admission'); q.add_argument('capture')
     q = sub.add_parser('shadow-route', help='Call role router with unprivileged imports'); q.add_argument('request'); q.add_argument('capture'); q.add_argument('model_map'); q.add_argument('evidence_root'); q.add_argument('journal_dir')
     q = sub.add_parser('collect-traycer', help='One-shot allowlisted CLI shadow read; no dispatch'); q.add_argument('binary'); q.add_argument('harness')
+    q = sub.add_parser('manual-pilot', help='Record or inspect external operator receipts; no execution authorization'); q.add_argument('design'); q.add_argument('journal_dir'); q.add_argument('evidence_root'); q.add_argument('stage', choices=('status','freeze','executor_start','executor_result','reviewer_start','reviewer_result','close')); q.add_argument('--receipt')
     sub.add_parser('doctor'); sub.add_parser('compat'); sub.add_parser('smoke'); sub.add_parser('routing-history')
     e = sub.add_parser('emit'); e.add_argument('type'); e.add_argument('mission'); e.add_argument('--data', default='{}')
     m = sub.add_parser('mission'); m.add_argument('mission')
@@ -340,6 +341,21 @@ def main(argv=None):
     elif a.cmd == 'collect-traycer':
         out = __import__('traycer_cli_reader').collect(a.binary, a.harness)
         if out['status'] == 'BLOCKED': print(json.dumps(out, indent=2)); return 1
+    elif a.cmd == 'manual-pilot':
+        try:
+            from continuity_journal import ContinuityJournal
+            import manual_pilot
+            design=json.loads(Path(a.design).read_text())
+            journal=ContinuityJournal(a.journal_dir)
+            if a.stage=='status' and not a.receipt:
+                out=manual_pilot.status(journal,design,a.evidence_root)
+            elif a.stage!='status' and a.receipt:
+                out=manual_pilot.record(journal,a.evidence_root,design,a.stage,json.loads(Path(a.receipt).read_text()))
+            else:
+                raise ValueError('receipt required for recording only')
+        except (ValueError,OSError,TypeError,KeyError,AttributeError):
+            out={'status':'BLOCKED','reason':'invalid_manual_pilot_input','authorizes_execution':False}
+        if out['status']=='BLOCKED': print(json.dumps(out,indent=2)); return 1
     elif a.cmd == 'doctor': out = doctor(Path(a.home) if a.home else None)
     elif a.cmd == 'compat': out = compat()
     elif a.cmd == 'smoke': out = smoke()
