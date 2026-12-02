@@ -1,0 +1,75 @@
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"scripts"))
+import claude_canary_tools as c
+
+
+class CanaryToolsTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.parent=Path(self.tmp.name).resolve()
+        self.root=Path(c.prepare(self.parent)["root"])
+        self.payload={"hook_event_name":"Stop","session_id":"private-session",
+                      "prompt_id":"private-prompt","last_assistant_message":"private-text",
+                      "cwd":"/private/path","transcript_path":"/private/transcript",
+                      "stop_hook_active":False}
+
+    def emit(self,payload):
+        return c.capture(self.root,json.dumps(payload).encode())
+
+    def test_prepare_only_new_paths_and_explicit_empty_mcp(self):
+        other=Path(c.prepare(self.parent)["root"])
+        self.assertNotEqual(self.root,other)
+        self.assertEqual(json.loads((self.root/"mcp-empty.json").read_text()),{"mcpServers":{}})
+        self.assertEqual(set(json.loads((self.root/"settings.json").read_text())["hooks"]),set(c.PHASES))
+        self.assertEqual((self.root/"capture.key").stat().st_mode&0o777,0o600)
+
+    def test_repeated_events_preserved_not_authorized(self):
+        a=self.emit(self.payload)
+        b=self.emit(dict(self.payload,stop_hook_active=True))
+        self.assertEqual(a["turn_group_digest"],b["turn_group_digest"])
+        self.assertFalse(a["occurrence_verified"])
+        self.assertFalse(b["journal_write_allowed"])
+        raw=(self.root/"out/events.ndjson").read_text()
+        self.assertEqual(len(raw.splitlines()),2)
+        self.assertNotIn("private-",raw)
+        self.assertNotIn("/private/",raw)
+        self.assertNotIn("event_key",raw)
+
+    def test_missing_prompt_and_malformed_payload(self):
+        p=dict(self.payload);del p["prompt_id"]
+        self.assertFalse(self.emit(p)["prompt_id_present"])
+        for raw in (b"{",b"[]",b"x"*(c.MAX_INPUT+1),b'{"hook_event_name":"Stop"}'):
+            with self.assertRaises(ValueError):
+                c.capture(self.root,raw)
+        self.assertEqual(len((self.root/"out/events.ndjson").read_text().splitlines()),1)
+
+    def test_symlink_capture_file_rejected(self):
+        path=self.root/"out/events.ndjson"
+        path.unlink()
+        external=self.parent/"sentinel";external.write_text("unchanged")
+        path.symlink_to(external)
+        with self.assertRaises(OSError):
+            self.emit(self.payload)
+        self.assertEqual(external.read_text(),"unchanged")
+
+    def test_inventory_metadata_and_compare(self):
+        home=self.parent/"fakehome";home.mkdir()
+        (home/".claude").mkdir()
+        settings=home/".claude/settings.json";settings.write_text("{}")
+        token=home/".claude/private-token";token.write_text("DO_NOT_READ")
+        (home/".claude/link").symlink_to(self.parent)
+        before=c.inventory(self.root,home)
+        token.write_text("different length")
+        after=c.inventory(self.root,home)
+        delta=c.compare(before,after)
+        self.assertTrue(delta["active_hashes_equal"])
+        self.assertEqual(len(delta["changed"]),1)
+        self.assertNotIn("private-token",str(before))
+        self.assertNotIn("DO_NOT_READ",str(before))
+        self.assertFalse(delta["complete_effect_audit"])
