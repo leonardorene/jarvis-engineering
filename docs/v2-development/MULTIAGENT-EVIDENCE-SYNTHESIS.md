@@ -1,0 +1,39 @@
+# Multi-agent evidence synthesis — 2026-12-01
+
+Status: research synthesis and proposed evaluation modes, not an operational authorization. Selected studies (positive findings plus boundary conditions); not a systematic review or meta-analysis. External gains are not local performance forecasts.
+
+## Evidence and boundaries
+
+| Study | Design and favorable result | Boundary / confound |
+|---|---|---|
+| [Lyu et al., Nov 25 2026 preprint](https://arxiv.org/abs/2611.33893) | NL2Repo and ProgramBench repository construction; parallel subagents gain ~1–5 percentage points on random tasks at up to 3.8x cost. Hard tasks reveal self-checking, fresh context and modularity mechanisms. | Gains shrink with stronger self-checking; probe prompt recovers much of the gain in some settings, not all. No proof for native Jarvis or production operations. |
+| [Kim et al., Nature Machine Intelligence 2026](https://www.nature.com/articles/s42256-026-01268-y), [MIT summary](https://www.media.mit.edu/projects/towards-a-science-of-scaling-agent-systems-when-and-why-agent-systems-work/overview/) | 260 matched-compute configurations; centralized Finance Agent mean 34.9 to 63.1%; ~45% single-agent baseline threshold predicts direction in 94% of 16 validation configurations. | SWE-bench Verified generally declined, Terminal-Bench mixed. Threshold descriptive, not a universal deployment gate. |
+| [SWE-Debate, ICSE 2026](https://conf.researchr.org/details/icse-2026/icse-2026-research-track/282/SWE-Debate-Competitive-Multi-Agent-Debate-for-Software-Issue-Resolution), [full preprint](https://arxiv.org/html/2507.23348v1) | 500 SWE-bench Verified issues: 41.4% vs 38.8% SWE-Agent and 35.4% SWE-Search using DeepSeek-V3-0324. Ablations: without multiple chains 31.4%, without debate 37.2%, without edit plan 35.4%. | Combined method, not isolated agent-count effect; cost parity not established; Python graph limitations. |
+| [CGARF, Empirical Software Engineering 2026](https://doi.org/10.1007/s10664-026-10940-1) | Twelve configurations across four models and three localization methods; +2–4 pp repair success; ~+3 pp applicability. Causal fault localization, adaptive generation and test/causal filtering. | Combined components; no universal cost advantage. |
+| [SWE-Search, ICLR 2025](https://arxiv.org/abs/2410.20285) | Search, value feedback and discriminator roles; 23% relative improvement across five models vs open-source agents without MCTS. | Deeper inference search costs more; [APR survey](https://doi.org/10.1145/3764584) reports SWE-Search API costs approximately 5–14x Moatless Tools, a separate comparison. |
+| [PASC, ESEM 2026](https://doi.org/10.4230/LIPIcs.ESEM.2026.18) | SWE-bench Pro Python subset, two models; peer-aware pair beats single-agent, silent pair statistically equivalent to single. ~20% less cost per resolved task, ~47% fewer destructive concurrent edits vs silent pair. | Shared Git/container setting; isolated-worktree alternative performed worse than PASC. Do not transfer effect sizes to isolated Jarvis; >2 agents preliminary interference finding. |
+| [C3, IJCAI 2026](https://doi.org/10.24963/ijcai.2026/15) | 70 SoftwareDev tasks, 3 seeds, GPT-4o. DCC executability 86.7% vs MetaGPT 72.3%; human revision metric 3.6 vs 6.4; degeneration 12.8% vs 32.4%. | Compares multi-agent designs, not necessarily strongest single agent. Internal rounds differ. |
+| [AgentCoder, 2023 preprint](https://arxiv.org/abs/2312.13010) | Programmer + test designer + test runner; GPT-4 HumanEval 96.3% and MBPP 91.8% vs reported prior best 90.2% and 78.9%; reported token overhead lower. | Function-level benchmarks and historical comparisons; not repository-level or modern equal-compute evidence. |
+| [MASAI, NeurIPS 2024](https://masai-dev-agent.github.io/) | 28.33% on 300 SWE-bench Lite issues; specialized modules, reported mean cost <$2/issue. | Close to Agentless historical comparison (27.33%); old models; not a modern cost-matched single-agent experiment. |
+| [MetaGPT, ICLR 2024](https://proceedings.iclr.cc/paper_files/paper/2024/hash/6507b115562bb0a305f1958ccc87355a-Abstract-Conference.html) | Role-specific SOPs, structured exchange and runtime feedback produce more coherent solutions than prior chat-based MAS. | Does not isolate number of agents; benchmark generation differs from production changes. |
+| [Du et al., ICML 2024](https://proceedings.mlr.press/v235/du24e.html) | Independent answers followed by debate improve factuality and reasoning. | Non-repository tasks; no proof of correctness by consensus. |
+| [AgentForest, TMLR 2024](https://mlanthology.org/tmlr/2024/li2024tmlr-more/) | Independent sampling and voting improve benchmark results, with gains correlated to difficulty. | Test-time compute scaling, not persistent agent teams; no guarantee when errors correlate. |
+| [Yu et al., submitted 2025](https://liang-y-yu.github.io/publication/2025-10-01-paper-title-number-10) | 133 LeetCode tasks, three repeats; multi-agent reduces mean cyclomatic complexity 4.8% and LOC 3.6%. | 97.74% vs 98.50% acceptance, 4x elapsed time; simple tasks unsuitable for routine delegation. |
+| [Code generation literature review, JSS 2026](https://doi.org/10.1016/j.jss.2026.113142) | 114 works (74 peer-reviewed + 40 grey sources), 37 benchmarks. | Many benchmarks are short function-level correctness tasks; limited external validity for security and long-horizon workflows. |
+
+## Proposed architecture modes (advisory, not implemented by this document)
+
+D0 deterministic: no LLM where a checked command or policy suffices.
+S1 single executor: default when causal chain is clear, with executable verification.
+S2 specialist pipeline: planner/executor/independent reviewer; serial mutations, read-only test-design work can overlap where authorized.
+P2 centralized parallel exploration: disjoint evidence gathering, dependency DAG, resource ownership; two workers initially.
+H2 competing hypotheses: independent read-only causal hypotheses, bounded review round, objective reproduction and edit plan; one selected writer.
+B2 best-of-two isolated solutions: disposable worktrees, frozen tests, deterministic evaluator, no merge by vote; only if budget/expected value justify.
+C1 fresh context: verified pause boundary + compact handoff, same mission and attempt, remaining budget unchanged; no restart while effects uncertain.
+R1 adversarial review: independent invariant/negative-case verification on high-risk work; not a discretionary productivity experiment.
+
+Do not equate all multi-agent modes with parallel writes. Existing delegation_policy is deliberately conservative; expansion requires controller integration, fresh native capability/ownership/capacity and local measured evidence. High-risk independent review remains mandatory regardless of median time/cost. No circuit reset, live dispatch, weekly ceiling change or additional spend authorized.
+
+## Evaluation
+
+Compare individually with fixed quality, identical allowed tools, pinned provider/model/reasoning/revision and budgets, separately equal elapsed-time and equal token/cost limits. Freeze tasks before runs; separate read-only exploration, modular tasks, cross-service faults, sequential migrations and high-risk review. Use held-out negative tests and preserve all failed/blocked/timeout attempts. Compare fresh-context vs resume at equal budget, test-first vs additional tester, one vs two hypotheses and single vs parallel. Measure accepted tasks, criterion coverage, rework, human intervention, time, tokens with coverage and shared-account quota separately, mutation detection and maintainability. No universal threshold from external results; two-worker cap and one challenge round proposed initial experiment defaults, not scientific constants. No policy promotion without local reviewed evidence.
