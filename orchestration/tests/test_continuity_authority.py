@@ -1,0 +1,162 @@
+import copy
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from continuity_authority import OfflineAuthority, artifact_digest, project
+from continuity_journal import ContinuityJournal
+from budget_capacity import reserve
+from test_budget_capacity import record, plan as budget_plan
+from test_native_budget import NOW
+
+
+class AuthorityTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.journal = ContinuityJournal(self.root)
+        self.journal.initialize()
+        self.plan = {"mission_id": "m1", "mission_digest": "a" * 64,
+                     "activities": [{"id": "a", "depends_on": []},
+                                    {"id": "b", "depends_on": ["a"]},
+                                    {"id": "c", "depends_on": []}]}
+        self.identity = {"repository": "fixture/repo", "host": "fixture-host",
+                         "checkout_id": "checkout-1", "worktree": "/fixture/tree",
+                         "owner": "fixture-agent", "generation": 1, "revision": "b" * 40,
+                         "scope": ["repo/src"], "provider": "codex", "account_id": "acct-1"}
+        self.record = record(weekly=20)
+        self.flags = dict(ownership_verified=True, isolation_verified=True,
+                          resources_ready=True, authorization_verified=True,
+                          result_verified=True, quiescent=True, invalidation_verified=True)
+        self.authority = OfflineAuthority(self.journal, self.root, self.observe, lambda: NOW)
+        self.checkpoint = self.artifact("checkpoint.txt", "initial")
+        self.proof = self.artifact("result.txt", "fixture result")
+        self.assertEqual(self.call("publish", "publish", manifest=self.checkpoint)["decision"], "published")
+        self.assertEqual(reserve(self.journal, "r1", self.plan["mission_digest"], self.record,
+                                 budget_plan(), NOW)["decision"], "held")
+
+    def artifact(self, name, content):
+        (self.root / name).write_text(content)
+        return {name: artifact_digest(self.root, name)}
+
+    def observe(self, operation, identity, activity):
+        return {"identity": self.identity, "source": "trusted_offline_fixture",
+                "checked_at": "2026-11-29T19:15:00Z",
+                "valid_until": "2026-11-29T19:30:00Z",
+                "provider_record": self.record, **self.flags}
+
+    def call(self, op, key, **kw):
+        result = self.authority.apply(self.plan, op, key, kw.pop("identity", self.identity), **kw)
+        self.assertFalse(result["authorizes_execution"])
+        return result
+
+    def claim(self):
+        r = self.call("reserve", "claim-a", activity="a", reservation_id="r1")
+        self.assertEqual(r["decision"], "admit", r)
+        return r["claim_id"]
+
+    def consume(self, claim, key="start"):
+        return self.call("consume", key, activity="a", reservation_id="r1", claim_id=claim)
+
+    def test_reserve_replay_and_single_use_start(self):
+        claim = self.claim()
+        replay = self.call("reserve", "claim-a", activity="a", reservation_id="r1")
+        self.assertEqual((replay["decision"], replay["claim_id"]), ("resume", claim))
+        self.assertEqual(self.consume(claim)["decision"], "start_recorded")
+        self.assertEqual(self.consume(claim)["decision"], "defer")
+        self.assertEqual(self.consume(claim, "other-start")["decision"], "defer")
+        self.assertEqual(self.call("reserve", "claim-a", activity="a", reservation_id="r1")["decision"], "defer")
+        self.assertEqual(sum(e["kind"] == "ec:consume" for e in self.journal.read()), 1)
+
+    def test_full_identity_mismatch_never_resumes(self):
+        self.claim()
+        for field, value in (("owner", "other"), ("generation", 2), ("worktree", "/other"),
+                             ("checkout_id", "checkout-2"), ("revision", "c" * 40),
+                             ("host", "other"), ("scope", ["repo/other"])):
+            with self.subTest(field=field):
+                other = {**self.identity, field: value}
+                self.assertEqual(self.call("reserve", "claim-a", activity="a",
+                                           reservation_id="r1", identity=other)["decision"], "reject")
+
+    def test_stop_before_consume_blocks_start(self):
+        claim = self.claim()
+        self.assertEqual(self.call("stop", "stop")["decision"], "stopped")
+        self.assertEqual(self.consume(claim)["decision"], "defer")
+
+    def test_checkpoint_drift_blocks_replay_and_start(self):
+        claim = self.claim()
+        (self.root / "checkpoint.txt").write_text("different")
+        self.assertEqual(self.consume(claim)["decision"], "reject")
+        self.assertEqual(self.call("reserve", "claim-a", activity="a", reservation_id="r1")["decision"], "reject")
+
+    def test_missing_and_symlink_artifact_fail(self):
+        claim = self.claim()
+        (self.root / "checkpoint.txt").unlink()
+        self.assertEqual(self.consume(claim)["decision"], "reject")
+        (self.root / "checkpoint.txt").symlink_to(self.root / "result.txt")
+        self.assertEqual(self.consume(claim)["decision"], "reject")
+
+    def test_uncertain_preserves_attempt_and_blocks_new_work(self):
+        claim = self.claim()
+        self.assertEqual(self.consume(claim)["decision"], "start_recorded")
+        self.assertEqual(self.call("uncertain", "cut", activity="a", claim_id=claim,
+                                   verdict="uncertain")["decision"], "recorded")
+        self.assertEqual(self.consume(claim, "second")["decision"], "defer")
+        self.assertEqual(self.call("reserve", "new", activity="a", reservation_id="r1")["decision"], "defer")
+        state = project(self.journal.read(), self.plan)
+        self.assertEqual(state["activities"]["a"]["state"], "uncertain")
+        self.assertEqual(len(state["failures"]), 1)
+
+    def test_dependency_and_selective_invalidation(self):
+        self.assertEqual(self.call("reserve", "premature", activity="b", reservation_id="r1")["decision"], "defer")
+        claim = self.claim()
+        self.assertEqual(self.consume(claim)["decision"], "start_recorded")
+        self.assertEqual(self.call("finish", "finish", activity="a", claim_id=claim,
+                                   verdict="passed", manifest=self.proof)["decision"], "recorded")
+        self.assertEqual(reserve(self.journal, "r2", self.plan["mission_digest"], self.record,
+                                 budget_plan(), NOW)["decision"], "held")
+        self.assertEqual(self.call("reserve", "claim-b", activity="b", reservation_id="r2")["decision"], "admit")
+        self.assertEqual(self.call("invalidate", "invalidate", activity="a")["decision"], "recorded")
+        state = project(self.journal.read(), self.plan)
+        self.assertEqual(set(state["invalidated"]), {"a", "b"})
+        self.assertNotIn("c", state["invalidated"])
+        self.assertEqual(state["activities"]["a"]["state"], "passed")
+
+    def test_observation_or_budget_change_blocks_consume(self):
+        claim = self.claim()
+        self.flags["ownership_verified"] = False
+        self.assertEqual(self.consume(claim)["decision"], "defer")
+        self.flags["ownership_verified"] = True
+        self.record["budget"]["windows"][1]["used_percent"] = 95
+        self.assertEqual(self.consume(claim)["decision"], "defer")
+
+    def test_concurrent_consumption_records_one_start(self):
+        claim = self.claim()
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda i: self.consume(claim, "start-" + str(i)), range(8)))
+        self.assertEqual(sum(r["decision"] == "start_recorded" for r in results), 1, results)
+        self.assertEqual(sum(e["kind"] == "ec:consume" for e in self.journal.read()), 1)
+
+    def test_failed_result_is_cumulative_and_no_snapshot_reset(self):
+        claim = self.claim()
+        self.assertEqual(self.consume(claim)["decision"], "start_recorded")
+        self.assertEqual(self.call("finish", "failed", activity="a", claim_id=claim,
+                                   verdict="failed", manifest=self.proof)["decision"], "recorded")
+        self.assertEqual(self.call("reserve", "retry", activity="a", reservation_id="r1")["decision"], "defer")
+        state = project(self.journal.read(), self.plan)
+        self.assertEqual(state["activities"]["a"]["state"], "failed")
+        self.assertEqual(len(state["failures"]), 1)
+
+    def test_plan_change_and_cycle_rejected(self):
+        changed = copy.deepcopy(self.plan)
+        changed["activities"][0]["depends_on"] = ["b"]
+        self.assertEqual(self.authority.apply(changed, "reserve", "changed", self.identity,
+                                             activity="a", reservation_id="r1")["decision"], "reject")
+        changed = copy.deepcopy(self.plan)
+        changed["activities"][1]["depends_on"] = []
+        self.assertEqual(self.authority.apply(changed, "reserve", "changed", self.identity,
+                                             activity="a", reservation_id="r1")["decision"], "reject")

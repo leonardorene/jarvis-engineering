@@ -194,3 +194,29 @@ class ContinuityJournal:
                 os.fsync(file.fileno())
                 return {"status": "recorded", "replayed": False,
                         "event": event, "tip": event["digest"]}
+
+    def transact(self, decide):
+        """Trusted in-process policy transaction: read, evaluate, append under one lock.
+
+        decide(events) returns (result, event_spec_or_None). It must not perform
+        external effects or recurse into this journal. A lost acknowledgement
+        does not authorize replay. Generic append remains a trusted-writer API;
+        this is not an adversarial same-user isolation boundary.
+        """
+        with self._locked(True):
+            fd = _open_private(self.path, os.O_RDWR)
+            with os.fdopen(fd, "r+b") as file:
+                events = decode(file.read())
+                result, spec = decide(events)
+                if spec is None:
+                    return result
+                event_id, kind, payload = spec
+                _validate_request(event_id, kind, payload)
+                if any(e["event_id"] == event_id for e in events):
+                    raise JournalError("transaction event identity already exists")
+                event = _event(len(events) + 1, events[-1]["digest"], event_id, kind, payload)
+                file.seek(0, os.SEEK_END)
+                file.write(_canonical(event) + b"\n")
+                file.flush()
+                os.fsync(file.fileno())
+                return {**result, "event_digest": event["digest"], "sequence": event["seq"]}
