@@ -1,0 +1,67 @@
+{
+  "version": "1.0",
+  "mode": "candidate_only",
+  "roles": {
+    "root": {
+      "minimum_tier": "medium",
+      "minimum_reasoning": "medium",
+      "preferences": [
+        [
+          "claude",
+          "sonnet"
+        ],
+        [
+          "codex",
+          "gpt-6.2"
+        ]
+      ]
+    },
+    "executor": {
+      "minimum_tier": "medium",
+      "minimum_reasoning": "medium",
+      "preferences": [
+        [
+          "codex",
+          "gpt-6.2"
+        ],
+        [
+          "claude",
+          "sonnet"
+        ]
+      ]
+    },
+    "reviewer": {
+      "minimum_tier": "medium",
+      "minimum_reasoning": "medium",
+      "preferences": [
+        [
+          "claude",
+          "sonnet"
+        ],
+        [
+          "codex",
+          "gpt-6.2"
+        ]
+      ],
+      "critical_preferences": [
+        [
+          "claude",
+          "opus"
+        ],
+        [
+          "codex",
+          "gpt-6.2"
+        ]
+      ]
+    }
+  },
+  "escalation_risks": [
+    "high",
+    "critical"
+  ],
+  "allowed_harnesses": {
+    "claude": "claude",
+    "codex": "codex"
+  },
+  "note": "Family preferences are not model IDs. Resolve exact harness and model ID from fresh controller-provided catalog and registry; require full independent window plan and active journal holds. Prefer normal weekly capacity before economy. Never dispatch, authenticate, or authorize additional spend."
+}
