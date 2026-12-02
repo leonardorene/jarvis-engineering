@@ -1,0 +1,51 @@
+{
+  "source": "operator_reported_from_existing_logs",
+  "base_revision": "835e0ad81e86aaae0ca70487590c40efdb495722",
+  "flutter_version": "3.41.2",
+  "dependency_resolution": "flutter pub get --offline reported successful",
+  "focused": {
+    "passed": 199,
+    "failed": 1,
+    "skipped": 0,
+    "duration_seconds": 39,
+    "failed_test_identity": null
+  },
+  "full": {
+    "passed": 629,
+    "failed": 2,
+    "skipped": 0,
+    "duration_seconds": 65
+  },
+  "failures": [
+    {
+      "file_basename": "student_calendar_page_test.dart",
+      "test_name": "subscription flow triggers recurring booking path",
+      "line": 730,
+      "signature": "find.text('Monthly cycle: 4 weeks…') found 0 widgets",
+      "suite": "full"
+    },
+    {
+      "file_basename": "student_home_service_test.dart",
+      "test_name": "fetchDashboard success maps all dashboard sections",
+      "line": 180,
+      "signature": "isJoinNow(DateTime(2026,4,8,11,40)) expected true, actual false",
+      "suite": "full"
+    }
+  ],
+  "not_failures": [
+    "teacher_bio_step_page_test.dart",
+    "weekly_grid_view_test.dart"
+  ],
+  "reported_hash_prefixes": {
+    "full.log": "4f34ea07",
+    "affected.log": "860f86a6",
+    "pubspec.lock": "73511340"
+  },
+  "full_sha256": {
+    "full.log": null,
+    "affected.log": null,
+    "pubspec.lock": null
+  },
+  "verification_status": "requires_local_full_hashes_and_exact_reporter_paths",
+  "authorizes_execution": false
+}
