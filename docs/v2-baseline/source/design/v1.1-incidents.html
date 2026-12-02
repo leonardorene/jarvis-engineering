@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Delta v1.1 — Incidentes e Backlog</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:16px;font:14px/1.5 var(--font-sans);color:var(--color-text-primary);background:var(--color-background-primary)}
+main{max-width:1100px;margin:0 auto;display:flex;flex-direction:column;gap:20px}
+h1{font-size:22px;margin:0}h2{font-size:17px;margin:0 0 8px}h3{font-size:14px;margin:0 0 4px}
+p{margin:0 0 8px}section{display:flex;flex-direction:column;gap:8px;min-width:0}
+.sub{color:var(--color-text-secondary)}
+.box{overflow-x:auto;border:1px solid var(--color-border-secondary);border-radius:var(--border-radius-md)}
+table{border-collapse:collapse;width:100%;min-width:760px}
+th,td{text-align:left;vertical-align:top;padding:6px 8px;border-bottom:1px solid var(--color-border-secondary)}
+th{background:var(--color-background-secondary);font-weight:600}
+code{font-family:var(--font-mono);font-size:12.5px}
+.tag{display:inline-block;padding:0 6px;border-radius:var(--border-radius-sm);font-size:12px;font-weight:600;white-space:nowrap}
+.ok{background:var(--color-background-success);color:var(--color-text-success)}
+.rf{background:var(--color-background-warning);color:var(--color-text-warning)}
+.gap{background:var(--color-background-danger);color:var(--color-text-danger)}
+.p0{background:var(--color-background-danger);color:var(--color-text-danger)}
+.p1{background:var(--color-background-warning);color:var(--color-text-warning)}
+.p2{background:var(--color-background-info);color:var(--color-text-info)}
+.note{padding:10px 12px;border-radius:var(--border-radius-md);background:var(--color-background-secondary)}
+details{border:1px solid var(--color-border-secondary);border-radius:var(--border-radius-md);padding:8px 12px}
+summary{cursor:pointer;font-weight:600}
+ul{margin:4px 0;padding-left:20px}
+</style>
+</head>
+<body>
+<main>
+<header>
+<h1>Delta v1.1 — melhorias urgentes e backlog priorizado</h1>
+<p class="sub">Proposta documental para aprovação · baseline v1.0.1 (cc7180d) · EC-01 em 2f7bb2f, redesenho aprovado e inalterado · 2026-12-01 · sem código, testes, push, merge, release ou ativação</p>
+</header>
+
+<section class="note">
+<h2>Escopo e limites</h2>
+<p>Este documento é um delta sobre a <code>jarvis-v11-spec</code> e o delta de continuidade. Não repete o desenho da factory. Não cria epics: todo item pertence a P1–P7 e aos incrementos A/B/C já definidos. Sem novos serviços, bancos, daemons ou dependências. A decisão de experimentar o novo modelo de agentes somente na próxima spec fica preservada; a SPT-95 e a continuação agendada das 19h51 não foram tocadas. EC5–EC6 seguem NOT RUN. Itens abaixo são propostas, não requisitos aprovados.</p>
+<p><strong>Limite da base de incidentes.</strong> O Knowledge Log do Jarvis Orchestrator começa em 2026-11-29. Os eventos de 23–28/11 só aparecem por referência (IDs Sinali citados na spec: E82, ED, EW, EA, E95), que não foram relidos aqui. Nenhuma ocorrência anterior a 29/11 é afirmada além do que a spec já registra.</p>
+</section>
+
+<section>
+<h2>1. Incidentes: o que é comprovado, mínimo ou sistêmico</h2>
+<p class="sub">Classes: <strong>C</strong> = ocorrência comprovada com fonte e data; <strong>M</strong> = contagem mínima (há pelo menos N, o total real pode ser maior); <strong>S</strong> = problema sistêmico sem frequência medida. IDs INC são provisórios até o Writer persistir (depois, permanentes).</p>
+<div class="box"><table>
+<thead><tr><th>ID</th><th>Incidente</th><th>Classe e contagem</th><th>Causa raiz (status)</th><th>Impacto</th><th>Mitigação / prova de resolução</th><th>Capability</th></tr></thead>
+<tbody>
+<tr><td>INC-0001</td><td>Cap de quota excedido ou atingido entre amostras</td><td><span class="tag rf">M</span> ≥3 ultrapassagens: Codex 81% vs reserva (30/11), 26% vs teto 25% (30/11), Claude 5h 0→12% vs 3 p.p. (01/12, se o teto valer para 5h). Adicionais sem ultrapassagem: teto +2 atingido (28%); salto +2→+4 cruzando limiar 3,75 (01/12)</td><td>Parada por executor não limita a conta compartilhada; amostra arredondada e atrasada; atribuição indisponível (confirmada em 30/11)</td><td>Reserva de 20% violada por 1 p.p.; conformidade não declarável</td><td>Mitigada: preflight bloqueou EC-01 a 29% (1 p.p. livre). Não resolvida: nenhuma prova de não recorrência</td><td>Budget</td></tr>
+<tr><td>INC-0002</td><td>Flake de lock no Memory Core (CI)</td><td><span class="tag rf">M</span> ≥4 execuções CI distintas com IDs (46300274188, 46303327815, 46304462979, 46403122585 tentativa 1) + 3 flakes citados sem ID</td><td>Comboio de lock global durante fsync (confirmada); reaparece em outro teste após o fix (causa residual aberta)</td><td>Um rerun por push; confiança no gate reduzida</td><td>Mitigada em PR #6 (locks por sessão, CLI 3,0s). Recorrência em 46403122585 invalida "resolvida". Proposta aberta: deflake/quarentena sem enfraquecer</td><td>Resource / Quality</td></tr>
+<tr><td>INC-0003</td><td>Rejeição de aceite EC-01 após correções sucessivas</td><td><span class="tag ok">C</span> 3 ciclos (df6b4a0 → f434f6b → 2f7bb2f), 4 bloqueadores B1–B4 reproduzidos</td><td>Autorização derivada de snapshot do chamador; cadeia fora do caminho de claim (confirmada pelo parecer)</td><td>EC4 não atendido; circuit breaker ativo</td><td>Redesenho aprovado; implementação não autorizada. Resolução só após contraprovas EC2/EC4 passarem</td><td>Quality / Team</td></tr>
+<tr><td>INC-0004</td><td>Revisões repetidas por falha de proveniência ponta a ponta</td><td><span class="tag ok">C</span> gate de release: 6 rodadas; 2 rodadas cruzadas no RC; gate de rota: 2 rodadas</td><td>Correção pontual por sintoma sem invariantes para a cadeia (confirmada)</td><td>Custo de rodadas, quota</td><td>Mitigada: contraprova + matriz acordadas antes. Sem medição posterior comparável</td><td>Quality</td></tr>
+<tr><td>INC-0005</td><td>Build mobile sem teste funcional</td><td><span class="tag ok">C</span> 3 tentativas, 0 testes funcionais, mínimo 9,89 GiB (E82, fonte Sinali)</td><td>AVD/assinatura ausentes, Gradle frio, piso (provável, não isolada)</td><td>Tempo, disco</td><td>Mitigação proposta em P2/EC1/EC2, NOT RUN</td><td>Resource</td></tr>
+<tr><td>INC-0006</td><td>Limpeza atingiu build ativo (SPT-10)</td><td><span class="tag ok">C</span> 1 registro (ED / MEMORY.md linha 938 citado no delta)</td><td>Tamanho alocado e ausência em lsof tratados como autorização</td><td>Risco de perda de trabalho ativo</td><td>EC3 (NOT RUN)</td><td>Resource</td></tr>
+<tr><td>INC-0007</td><td>Escrita recusada em executor folderless / ferramentas Traycer recusando escritas repetidas</td><td><span class="tag rf">M</span> 1 executor folderless + 2 sessões com recusa repetida</td><td>Não isolada (causalidade não comprovada)</td><td>Bloqueio de entrega até autorização por Bash</td><td>Prática: pedir autorização com escopo. Sem prova de resolução</td><td>Team / Resource</td></tr>
+<tr><td>INC-0008</td><td>Defeitos do v1.0.0 (routing-history AttributeError; doctor não cria state home)</td><td><span class="tag ok">C</span> 2 defeitos distintos</td><td>Confirmada (exit-code sobre lista; estado inexistente)</td><td>Piloto exigiu mkdir manual</td><td>routing-history resolvido no v1.0.1 (smoke e exit codes); doctor segue P3 do backlog</td><td>Resource</td></tr>
+<tr><td>INC-0009</td><td>Recuperação sem handoff formal após rate limit (Codex→Copilot)</td><td><span class="tag ok">C</span> 1 (29/11)</td><td>Estado inferido do git (confirmada)</td><td>Dificuldade de recuperação, sem retrabalho</td><td>Checkpoint commit + handoff compacto (usado em 30/11). Retorno nativo ao vivo não comprovado</td><td>Team</td></tr>
+<tr><td>INC-0010</td><td>Mapa issue→PR e evidência com revisão não vinculada</td><td><span class="tag rf">S</span> sem frequência (RC registrou limite; E95 revisão estática sem incidência financeira)</td><td>Hipótese</td><td>Possível aceite indevido</td><td>P3/P4 NOT RUN</td><td>Quality</td></tr>
+<tr><td>INC-0011</td><td>Telemetria "fresca" significa não expirada, não recente; sem identidade verificável de agente</td><td><span class="tag rf">S</span> sem frequência</td><td>Limite de projeto declarado</td><td>Admissão com amostra atrasada; claims sem prova de dono</td><td>Backlog v1.1 itens (4) e (5)</td><td>Budget / Team</td></tr>
+<tr><td>INC-0012</td><td>Mission/context montados à mão</td><td><span class="tag rf">S</span> 1 piloto, "maior overhead"</td><td>Ausência de gerador determinístico</td><td>Tempo de preparo</td><td>Backlog P1 de 30/11, sem medição</td><td>Team</td></tr>
+</tbody></table></div>
+<details><summary>Contagens que não podem ser afirmadas</summary>
+<ul><li>Frequência real de flake do Memory Core: só há execuções com ID; total de pushes não medido.</li>
+<li>Consumo por agente: telemetria é agregada por conta em todas as ocorrências de INC-0001.</li>
+<li>Custo, tokens e latência de transferência: desconhecidos (EA).</li>
+<li>Telemetria Claude 5h de 01/12: o parecer registra "se o teto de 3 pp vale para 5h" — condicional.</li></ul></details>
+</section>
+
+<section>
+<h2>2. Requisitos: existente, refinar, lacuna</h2>
+<p class="sub"><span class="tag ok">EXISTE</span> já descrito na v1.1 (ainda NOT RUN) · <span class="tag rf">REFINAR</span> existe mas é impreciso ou sem contraprova · <span class="tag gap">LACUNA</span> não existe.</p>
+<div class="box"><table>
+<thead><tr><th>Cap.</th><th>Requisito</th><th>Situação</th><th>Base na v1.1 / observação</th></tr></thead>
+<tbody>
+<tr><td rowspan="6">Budget (P5)</td><td>Teto por janela = menor de leitura inicial + limite e 80%</td><td><span class="tag ok">EXISTE</span></td><td>P5, delta</td></tr>
+<tr><td>Admissão preventiva antes de cada fase e do fechamento</td><td><span class="tag rf">REFINAR</span></td><td>Falta fórmula do limiar (INC-0001: salto entre amostras ≥ margem)</td></tr>
+<tr><td>Reservas lógicas e concorrência</td><td><span class="tag gap">LACUNA</span></td><td>Há "consumo concorrente até nova leitura" como margem; nenhuma reserva por missão/agente</td></tr>
+<tr><td>Telemetria atrasada</td><td><span class="tag rf">REFINAR</span></td><td>Backlog (5) max_observation_age; usar instante da amostra do provedor</td></tr>
+<tr><td>Margem de encerramento</td><td><span class="tag rf">REFINAR</span></td><td>Reserva existe; falta regra para orçamento menor que reserva + salto</td></tr>
+<tr><td>Orçamento em unidades nativas</td><td><span class="tag gap">LACUNA</span></td><td>Ledger usa tokens/percentual sem unidade por provedor</td></tr>
+<tr><td rowspan="6">Resource (P2)</td><td>Preflight de target, assinatura, SDK, margem de disco</td><td><span class="tag ok">EXISTE</span></td><td>P2</td></tr>
+<tr><td>Previsão de pico de disco</td><td><span class="tag rf">REFINAR</span></td><td>Falta série observada por classe de build; hoje N=1 (9,89 GiB)</td></tr>
+<tr><td>Dependências e fixtures (existência, proveniência)</td><td><span class="tag rf">REFINAR</span></td><td>Proveniência em P3; não há checagem no preflight</td></tr>
+<tr><td>Autenticação não interativa</td><td><span class="tag gap">LACUNA</span></td><td>Entrega agendada depende de CLI autenticado e não foi exercitada</td></tr>
+<tr><td>Ownership de paths</td><td><span class="tag ok">EXISTE</span></td><td>EC3 (NOT RUN)</td></tr>
+<tr><td>Descoberta de testes</td><td><span class="tag gap">LACUNA</span></td><td>E82: 0 testes funcionais; E95: teste de texto com método inexistente</td></tr>
+<tr><td rowspan="4">Quality (P3/P4)</td><td>Invariante, produtor, consumidor, referência no SHA</td><td><span class="tag ok">EXISTE</span></td><td>P3</td></tr>
+<tr><td>Contraprova positiva + mutação comportamental</td><td><span class="tag ok">EXISTE</span></td><td>Delta P3; prática em EC-01 (guardas removidas em cópias)</td></tr>
+<tr><td>Rastreabilidade contrato→invariante→contraprova→mutação→evidência</td><td><span class="tag gap">LACUNA</span></td><td>Elos existem como narrativa, sem registro verificável de completude</td></tr>
+<tr><td>Aceite por SHA com invalidação</td><td><span class="tag rf">REFINAR</span></td><td>Evidência vinculada a revisão em P4; falta regra de caducidade ao mudar o SHA</td></tr>
+<tr><td rowspan="5">Team (P6)</td><td>Um responsável por padrão, revisor quando o gate exige</td><td><span class="tag ok">EXISTE</span></td><td>P6</td></tr>
+<tr><td>Lifecycle Root/Executor/Revisor</td><td><span class="tag gap">LACUNA</span></td><td>Papéis declarados sem estados e transições</td></tr>
+<tr><td>Roteamento automático</td><td><span class="tag gap">LACUNA</span></td><td>Rota hoje admite só por saúde do provedor (limite registrado)</td></tr>
+<tr><td>Handoff por checkpoint</td><td><span class="tag rf">REFINAR</span></td><td>Funciona (25c8e19→0d797e6); falta pacote mínimo normatizado</td></tr>
+<tr><td>Revisão independente aplicada na admissão</td><td><span class="tag rf">REFINAR</span></td><td>Backlog (6); reviewer≠implementer já em P6</td></tr>
+<tr><td rowspan="3">Learning (P7)</td><td>Aprendizado ligado a checkpoint, sinal, limitação e hipótese; dedupe</td><td><span class="tag ok">EXISTE</span></td><td>P7, Writer (jarvis-id)</td></tr>
+<tr><td>Incident Register com ID permanente, frequência, causa, impacto, mitigação</td><td><span class="tag gap">LACUNA</span></td><td>Entradas do log são textos livres; sem chave de incidente</td></tr>
+<tr><td>Comprovação de resolução</td><td><span class="tag rf">REFINAR</span></td><td>"Promover só após nova observação" existe; sem estados formais (INC-0002 foi dada como resolvida e recorreu)</td></tr>
+</tbody></table></div>
+</section>
+
+<section>
+<h2>3. Lacunas: contrato mínimo, aceite, dependências, contraprovas, prioridade</h2>
+<p class="sub">Cada item reutiliza o ledger, o contexto de admissão, o journal e o Writer existentes. Aceite local é de implementação; nenhum item é prova operacional.</p>
+<div class="box"><table>
+<thead><tr><th>ID</th><th>Contrato mínimo</th><th>Critério de aceite</th><th>Dependências</th><th>Contraprovas</th><th>Prioridade</th></tr></thead>
+<tbody>
+<tr><td>G-BI1 Reserva lógica e concorrência (P5)</td><td>Registro de reserva no ledger existente: conta, janela, p.p. reservados, dono (missão/agente), instante. Headroom = teto − uso lido − Σ reservas abertas − margem. Reserva só encerra por liquidação com leitura nova; expirar sem leitura mantém "incerta" e bloqueia admissão</td><td>Duas missões que cabem sozinhas e não juntas: a segunda recebe defer. Liquidação reduz a reserva ao uso observado. Reserva órfã bloqueia, não libera</td><td>Contexto de admissão; claims; EC-01 (identidade/ownership)</td><td>Admissões simultâneas (1 admit); agente morto com reserva aberta; leitura stale na liquidação; mutação: ignorar Σ reservas deve falhar</td><td><span class="tag p0">P0</span></td></tr>
+<tr><td>G-BI2 Limiar e viabilidade do orçamento (refinamento)</td><td>stop = teto − reserva de fechamento − salto máximo observado entre amostras da janela (mín. observado hoje +2 p.p., 01/12). Se teto &lt; reserva + salto, a fase de trabalho é inadmissível "como medida" e a missão é só fechamento ou documental de leitura única, rotulado agregado</td><td>Orçamento de 3 p.p. com salto 2 e reserva 1 devolve "sem folga mensurável"; reset, salto, janela semanal dominante e chegada ao teto fecham</td><td>P5 existente; max_observation_age</td><td>Amostra com salto cruzando limiar entre leituras (caso 01/12); mutação: usar teto sem salto deve falhar</td><td><span class="tag p0">P0</span></td></tr>
+<tr><td>G-BI3 Telemetria atrasada</td><td>Observação guarda o instante da amostra do provedor e o da leitura. Idade = agora − instante da amostra. Idade &gt; limite ⇒ defer. Resultado cacheado repetido não renova</td><td>Mesma leitura repetida não renova frescor; idade acima do limite bloqueia nova fase</td><td>G-BI2</td><td>Leitura cacheada reapresentada; relógio adiantado; ausência de campo</td><td><span class="tag p0">P0</span></td></tr>
+<tr><td>G-BI4 Unidades nativas por provedor</td><td>Enum de unidade por provedor: Codex e Claude = % de janela 5h e semanal; Copilot = unidade confirmada na telemetria do provedor <em>(a verificar, hoje desconhecida)</em>. Sem conversão entre provedores. Unidade desconhecida ⇒ não admissível para trabalho com orçamento</td><td>Orçamento em unidade diferente da do provedor é rejeitado; rótulo inclui unidade; sem somar unidades</td><td>provider-policy.json; G-BI1</td><td>Orçamento em tokens contra provedor em %; Copilot sem unidade</td><td><span class="tag p1">P1</span></td></tr>
+<tr><td>G-RM1 Descoberta de testes</td><td>Gate: IDs de testes exigidos pela matriz devem ser coletados e executados; 0 testes, ID ausente, ou teste sem asserção sobre efeito = FAIL, nunca PASS</td><td>Matriz com N testes obriga coleta N; método referenciado inexistente falha</td><td>P3 matriz; scripts de teste existentes</td><td>Mover teste para fora do padrão de descoberta; teste de texto que cita método inexistente</td><td><span class="tag p0">P0</span></td></tr>
+<tr><td>G-RM2 Autenticação não interativa</td><td>Preflight sonda cada credencial exigida com chamada read-only, stdin fechado e timeout; resultado PASS/FAIL/UNKNOWN sem expor valores. UNKNOWN ⇒ defer</td><td>Credencial ausente ou prompt interativo vira FAIL em tempo limitado; nada impresso</td><td>Contexto de admissão; agendamento one-shot existente</td><td>Credencial expirada; CLI que pede prompt; vazamento em saída (mutação)</td><td><span class="tag p1">P1</span></td></tr>
+<tr><td>G-RM3 Preflight funcional unificado (refinamento)</td><td>Lista ordenada e determinística: dependência, fixture (existe, hash, proveniência), ownership de path, pico previsto, auth. Cada item retorna PASS/FAIL/UNKNOWN com fonte; qualquer não PASS impede admitir. Pico: usa série observada por classe de build, com mínimo de 3 observações; abaixo disso, limite declarado conservador ou defer</td><td>Alvo ausente, fixture sem hash, pico insuficiente ou carga concorrente = defer; build quente compatível = elegível</td><td>P2; EC1–EC3</td><td>Remover cada item da lista (mutação) quebra um caso; pico com 1 observação não é aceito como estimativa</td><td><span class="tag p1">P1</span></td></tr>
+<tr><td>G-QI1 Matriz de rastreabilidade</td><td>Registro único por missão: ID do contrato → invariantes → contraprovas (positiva e negativa) → mutações → evidência com SHA e resultado. Verificador determinístico detecta órfão nos dois sentidos</td><td>Contrato sem invariante, invariante sem mutação detectada, evidência sem SHA ou com SHA divergente impedem aceite</td><td>P3; EC-01 (identidade de evidência); G-RM1</td><td>Remover elo; trocar SHA; mutação não detectada ainda aprova (deve falhar)</td><td><span class="tag p0">P0</span></td></tr>
+<tr><td>G-QI2 Aceite por SHA e caducidade (refinamento)</td><td>Aceite referencia árvore/commit. Novo commit marca aceite "stale" salvo critérios cujo conjunto de arquivos e consumidores não foi tocado, com análise registrada</td><td>Commit posterior sem reexecução ⇒ stale; carry-forward só com prova de não impacto</td><td>G-QI1; P4</td><td>Alteração em consumidor não listado; aceite copiado entre branches</td><td><span class="tag p1">P1</span></td></tr>
+<tr><td>G-TP1 Lifecycle Root/Executor/Revisor</td><td>Estados: proposto → admitido → ativo → handoff pronto → fechado/arquivado. Transições exigem checkpoint, claim e orçamento válidos; fechamento só após verificar que não há trabalho ativo. Revisor tem escopo somente leitura</td><td>Transição inválida rejeitada; fechar com trabalho ativo recusado; revisor que escreveu código não satisfaz independência</td><td>EC-01 (ownership/consumo único); G-BI1</td><td>Executor reutilizado como revisor; fechamento duplicado; reserva não liquidada</td><td><span class="tag p1">P1</span></td></tr>
+<tr><td>G-TP2 Roteamento automático</td><td>Tabela determinística: risco, gate exigido, capacidade, unidade nativa, paths compartilhados ⇒ papel e provedor. Saída é recomendação com razão; autoridade continua na admissão</td><td>Caminho compartilhado serializa; provedor sem folga não é escolhido; empate usa ordem estável</td><td>G-BI4; G-TP1; P6 existente</td><td>Provedor saturado; permissão ausente; mutação na tabela muda decisão</td><td><span class="tag p2">P2</span> experimento só na próxima spec</td></tr>
+<tr><td>G-TP3 Handoff e coordenação por evento</td><td>Pacote: SHA do checkpoint, missão/digest, próximos passos, claims, orçamento restante. Coordenação por notificação de término e one-shot existente, sem polling nem daemon</td><td>Handoff sem SHA verificável rejeitado; retorno duplicado é replay idempotente</td><td>EC-01; G-TP1</td><td>Entrega duplicada; checkpoint de outra missão</td><td><span class="tag p2">P2</span></td></tr>
+<tr><td>G-EL1 Incident Register</td><td>Arquivo de registro no vault via Writer (sem banco). Campos: ID permanente, chave de dedupe (classe + causa normalizada + componente), classe C/M/S, contagem e fontes, causa raiz, impacto, mitigação, estado (aberto, mitigado, resolvido, recorrente), vínculo com jarvis-id. Nova ocorrência soma à existente, nunca cria ID duplicado</td><td>Mesma assinatura ⇒ mesmo ID; contagem mínima nunca é apresentada como frequência; ID não é reutilizado</td><td>Writer, knowledge.py (dedupe); decisão de formato</td><td>Duplicata com texto diferente; renumeração; contagem sem fonte (rejeitar)</td><td><span class="tag p1">P1</span></td></tr>
+<tr><td>G-EL2 Comprovação de resolução</td><td>Estados: <em>mitigado</em> (fix + contraprova) → <em>resolvido</em> (mitigado + N execuções comparáveis sem recorrência, N fixado antes) → <em>recorrente</em> (reabre mesmo ID). Simulação ou amostra única não promove</td><td>INC-0002 permanece mitigado/recorrente até N execuções limpas; contradição abre revisão com fontes</td><td>G-EL1</td><td>Fix sem contraprova; recorrência com ID novo (deve falhar)</td><td><span class="tag p1">P1</span></td></tr>
+</tbody></table></div>
+</section>
+
+<section>
+<h2>4. Backlog priorizado de implementação</h2>
+<p class="sub">Ordem proposta dentro dos incrementos existentes. Nada inicia sem autorização separada. Dependência de EC-01: itens marcados exigem a política de autorização aprovada implementada.</p>
+<div class="box"><table style="min-width:640px">
+<thead><tr><th>#</th><th>Item</th><th>Prio.</th><th>Incremento / epic existente</th><th>Depende de</th></tr></thead>
+<tbody>
+<tr><td>1</td><td>G-BI2 + G-BI3 (limiar e telemetria atrasada)</td><td><span class="tag p0">P0</span></td><td>A / P5</td><td>Nenhuma</td></tr>
+<tr><td>2</td><td>G-BI1 reserva lógica e concorrência</td><td><span class="tag p0">P0</span></td><td>A / P5</td><td>1; ownership de EC-01</td></tr>
+<tr><td>3</td><td>G-RM1 descoberta de testes</td><td><span class="tag p0">P0</span></td><td>A / P2→P3</td><td>Nenhuma</td></tr>
+<tr><td>4</td><td>G-QI1 matriz de rastreabilidade</td><td><span class="tag p0">P0</span></td><td>B / P3</td><td>3</td></tr>
+<tr><td>5</td><td>G-RM3 preflight funcional, G-RM2 auth não interativa</td><td><span class="tag p1">P1</span></td><td>A / P2</td><td>EC1–EC3</td></tr>
+<tr><td>6</td><td>G-EL1 Incident Register, G-EL2 resolução</td><td><span class="tag p1">P1</span></td><td>C / P7</td><td>Writer; 1–4 geram dados</td></tr>
+<tr><td>7</td><td>G-BI4 unidades nativas, G-QI2 caducidade do aceite</td><td><span class="tag p1">P1</span></td><td>A–B / P5, P4</td><td>1, 4</td></tr>
+<tr><td>8</td><td>G-TP1 lifecycle</td><td><span class="tag p1">P1</span></td><td>C / P6</td><td>2; EC-01</td></tr>
+<tr><td>9</td><td>G-TP2 roteamento, G-TP3 handoff por evento</td><td><span class="tag p2">P2</span></td><td>C / P6</td><td>8; experimento só na próxima spec</td></tr>
+</tbody></table></div>
+<p>Critério de prioridade: P0 = incidente comprovado ou mínimo com recorrência e custo direto de quota ou aceite; P1 = causa sistêmica com precedente; P2 = otimização dependente de dados de P0/P1. A ordem preserva WIP → segurança financeira → mobile da spec inicial.</p>
+</section>
+
+<section>
+<h2>5. Preservação e riscos</h2>
+<ul>
+<li>EC-01, os checkpoints, o redesenho aprovado e as decisões ratificadas permanecem intactos; nenhum critério EC2/EC4 foi alterado.</li>
+<li>Item G-BI2 também se aplica a esta rodada: 3 p.p. com leitura inteira e salto observado de +2 deixam folga não mensurável. Por isso a rodada foi documental e fechada com leitura final; o resultado é rotulado agregado.</li>
+<li>Copilot: unidade nativa não verificada neste documento; nenhuma afirmação sobre sua telemetria foi feita.</li>
+<li>Os IDs INC são provisórios. Permanentes só após aprovação e persistência pelo Writer.</li>
+</ul>
+</section>
+</main>
+</body>
+</html>

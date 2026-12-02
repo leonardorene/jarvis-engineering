@@ -1,0 +1,9 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# provision.sh <name> <payment|core>: create, authorize and migrate. A failure at any step stops everything after it.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; name="${1:?}"; kind="${2:?}"
+"$HERE/create-db.sh" "$name" || exit $?
+echo "$name" >> "$HERE/allowed-databases.txt"
+if [ "$kind" = payment ]; then cd __LOCAL_PATH_OMITTED__ && GUARD_DB="$name" "$HERE/guard.sh" -- npm run -s migrate
+else cd __LOCAL_PATH_OMITTED__ && GUARD_DB="$name" "$HERE/guard.sh" -- npm run -s db:migrate; fi

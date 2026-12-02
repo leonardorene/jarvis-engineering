@@ -22,6 +22,7 @@ import efficiency
 import knowledge
 import proactive
 import providers
+import recovery_policy
 import jarvis_intel
 from intel import adapters, pipeline
 from validate import ROOT
@@ -30,7 +31,7 @@ EVENT_VERSION = '1.0'
 SUPPORTED_CONTRACTS = {'1.0'}
 EVENT_TYPES = ('mission.created', 'stage.completed', 'routing.decided', 'checkpoint.recorded', 'agent.state', 'mission.completed', 'mission.blocked')
 STAGES = ('discovery', 'context', 'readiness', 'planning', 'routing', 'delegation', 'checkpoint', 'recovery', 'validation', 'evidence', 'learning', 'recommendation')
-PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
+PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'recovery_policy.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
 
 
 def _now(): return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -266,6 +267,7 @@ def main(argv=None):
     e = sub.add_parser('emit'); e.add_argument('type'); e.add_argument('mission'); e.add_argument('--data', default='{}')
     m = sub.add_parser('mission'); m.add_argument('mission')
     h = sub.add_parser('health'); h.add_argument('analysis', help='JSON from `jarvis intel analyze`')
+    f = sub.add_parser('assess-recovery', help='Classify a declared failure; never authorizes execution'); f.add_argument('observation')
     sub.add_parser('intel', help='v0.5 engineering intelligence (snapshot/analyze); remaining args go to jarvis_intel.py')
     r = sub.add_parser('route'); r.add_argument('registry'); r.add_argument('--mission', help='canonical mission JSON'); r.add_argument('--context', help='operator admission context JSON'); r.add_argument('--event-mission', help='mission ID for event recording')
     for n in ('install', 'upgrade'):
@@ -280,6 +282,11 @@ def main(argv=None):
     elif a.cmd == 'mission': out = mission_state(home_dir(a.home), a.mission)
     elif a.cmd == 'routing-history': out = routing_history(home_dir(a.home))
     elif a.cmd == 'health': out = proactive.health_report(adapters.load_json(a.analysis))
+    elif a.cmd == 'assess-recovery':
+        try: observation = json.loads(Path(a.observation).read_text())
+        except (OSError, ValueError):
+            print(json.dumps(recovery_policy.assess(None), indent=2)); return 1
+        out = recovery_policy.assess(observation)
     elif a.cmd == 'route':
         def load(path, label):
             if not path: return None, None

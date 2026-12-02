@@ -1,0 +1,38 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# GUARD_DB=<example_msn_*_test> [GUARD_PORTS=p1,p2] guard.sh -- command args...
+# Runs a command only inside the authorized environment of a mission database. Fails closed.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+die() { echo "guard: $1" >&2; exit "${2:-64}"; }
+[ "${1:-}" = "--" ] || die "usage: guard.sh -- command"
+shift
+[ $# -gt 0 ] || die "no command"
+DB="${GUARD_DB:-}"
+[ -n "$DB" ] || die "GUARD_DB is required: no authorized environment"
+[[ "$DB" =~ ^example_msn_[a-z0-9_]+_test$ ]] || die "database '$DB' is not a mission database"
+grep -qxF "$DB" "$HERE/allowed-databases.txt" 2>/dev/null || die "database '$DB' is not in the authorized list"
+owner="$("$HERE/owner-check.sh" "$DB" 2>/dev/null)" || die "ownership of '$DB' could not be verified"
+[ "$owner" = "owner: example disposable mission" ] || die "database '$DB' does not carry the authorized ownership"
+# Ambient configuration pointing anywhere else is refused, never silently replaced.
+for v in DB_PORT PGPORT; do [ -z "${!v:-}" ] || [ "${!v}" = 55432 ] || die "ambient $v is not authorized"; done
+for v in DB_HOST PGHOST; do [ -z "${!v:-}" ] || [ "${!v}" = 127.0.0.1 ] || die "ambient $v is not authorized"; done
+for v in DATABASE_URL PAYMENT_E2E_DATABASE_URL; do [ -z "${!v:-}" ] || [[ "${!v}" == postgresql://*@127.0.0.1:55432/"$DB" ]] || die "ambient $v targets another database"; done
+for v in DB_NAME CONTRACT_DB_NAME PAYMENT_E2E_DB_NAME E2E_DB_NAME PGDATABASE; do [ -z "${!v:-}" ] || [ "${!v}" = "$DB" ] || die "ambient $v names another database"; done
+for v in PGSERVICE PGSERVICEFILE; do [ -z "${!v:-}" ] || die "ambient $v is not authorized"; done
+for p in ${GUARD_PORTS//,/ }; do case "$p" in 5432|5433|6379|56379|3000|3002|5050) die "GUARD_PORTS may not include $p";; esac; done
+[ -z "${REDIS_URL:-}" ] || [ "$REDIS_URL" = redis://127.0.0.1:4179 ] || die "ambient REDIS_URL is not the mission Redis"
+# A command string given to a shell must not carry command substitution by accident.
+case "$1" in bash|sh|zsh|*/bash|*/sh|*/zsh)
+  for ((i = 2; i <= $#; i++)); do
+    if [ "${!i}" = "-c" ]; then n=$((i + 1)); s="${!n:-}"; case "$s" in *'`'*|*'$('*) die "command substitution inside a shell string" 65;; esac; fi
+  done;; esac
+GUARD_REAL_NODE="$(command -v node)"; GUARD_REAL_PSQL="${GUARD_TEST_PSQL:-$(command -v psql 2>/dev/null || true)}"; GUARD_ORIG_PATH="$PATH"
+export GUARD_ACTIVE=1 GUARD_DB="$DB" GUARD_REAL_NODE GUARD_REAL_PSQL GUARD_ORIG_PATH GUARD_ROOT="$HERE"
+export DB_HOST=127.0.0.1 DB_PORT=55432 DB_USER=example_user DB_NAME="$DB" CONTRACT_DB_NAME="$DB" PAYMENT_E2E_DB_NAME="$DB" E2E_DB_NAME="$DB"
+export DATABASE_URL="postgresql://example_user@127.0.0.1:55432/$DB" PAYMENT_E2E_DATABASE_URL="postgresql://example_user@127.0.0.1:55432/$DB"
+export PGHOST=127.0.0.1 PGPORT=55432 PGUSER=example_user PGDATABASE="$DB" REDIS_URL=redis://127.0.0.1:4179 STRIPE_SECRET_KEY= NODE_ENV=test
+export GUARD_PORTS="${GUARD_PORTS:-}"
+export NODE_OPTIONS="--require=$HERE/strict-net-guard.js ${NODE_OPTIONS:-}"
+export PATH="$HERE/shims:$PATH"
+exec "$@"

@@ -1,0 +1,68 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# Deterministic counterproofs of the safeguard. No Postgres and no development service is contacted:
+# the only network target is a disposable listener on a random loopback port. Never connects to 5432.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; SRC="$(dirname "${GUARD_UNDER_TEST:-$HERE/guard.sh}")"
+T="$(mktemp -d)"; pass=0; fail=0; REALNODE="$(command -v node)"
+trap 'kill $LP 2>/dev/null; rm -rf "$T"' EXIT
+DB=example_msn_safe_test
+# The guard under test runs in a sandbox: its allow list holds only the probe database and ownership is stubbed.
+SBX="$(mktemp -d)"; cp -R "$SRC"/guard.sh "$SRC"/shims "$SRC"/strict-net-guard.js "$SRC"/pw.sh "$SBX"/; echo "$DB" > "$SBX/allowed-databases.txt"
+printf '#!/bin/bash\necho "owner: example disposable mission"\n' > "$SBX/owner-check.sh"; chmod +x "$SBX/owner-check.sh"; G="$SBX/guard.sh"
+ok() { if [ "$2" = 0 ]; then pass=$((pass + 1)); echo "PASS $1"; else fail=$((fail + 1)); echo "FAIL $1"; fi; }
+# $1 name, $2 expected exit class (nz|0), rest: command; sentinel must stay absent for refusals
+refuses() { local name="$1"; shift; rm -f "$T/ran"; "$@" >/dev/null 2>"$T/err"; local rc=$?; [ $rc -ne 0 ] && [ ! -e "$T/ran" ]; ok "$name (rc=$rc)" $?; }
+RUN="touch $T/ran"
+# --- 1 no authorized environment
+refuses "no GUARD_DB" env -u GUARD_DB "$G" -- $RUN
+rm -f "$T/ran"; bash -c 'for d in example_dev postgres example_demo_local example_payment_e2e_test ""; do GUARD_DB=$d '"$G"' -- touch '"$T"'/ran 2>/dev/null && exit 1; done; exit 0'; rc=$?; [ $rc = 0 ] && [ ! -e "$T/ran" ]; ok "five unauthorized database names all refused (rc=$rc)" $?
+# --- 2 incompatible ambient defaults
+for kv in DB_PORT=5432 PGPORT=5432 DB_HOST=localhost PGHOST=db.internal "DATABASE_URL=postgresql://u@localhost:5432/example_dev" "DATABASE_URL=postgresql://u@127.0.0.1:55432/other_test" DB_NAME=example_dev PGDATABASE=example_dev PGSERVICE=x REDIS_URL=redis://127.0.0.1:6379 REDIS_URL=redis://127.0.0.1:56379; do
+  refuses "ambient $kv" env GUARD_DB=$DB "$kv" "$G" -- $RUN; done
+# --- 3 the authorized environment is exactly what the child sees
+GUARD_DB=$DB env -u DB_PORT "$G" -- env > "$T/env" 2>/dev/null
+for want in DB_HOST=127.0.0.1 DB_PORT=55432 PGPORT=55432 PGHOST=127.0.0.1 "DB_NAME=$DB" "CONTRACT_DB_NAME=$DB" "PGDATABASE=$DB" "DATABASE_URL=postgresql://example_user@127.0.0.1:55432/$DB" REDIS_URL=redis://127.0.0.1:4179 STRIPE_SECRET_KEY= ; do grep -qxF "$want" "$T/env"; ok "child env has $want" $?; done
+grep -q "^NODE_OPTIONS=.*strict-net-guard" "$T/env"; ok "NODE_OPTIONS carries the preload" $?
+# --- 4 network: disposable listener
+"$REALNODE" -e "const s=require('net').createServer(c=>{require('fs').appendFileSync('$T/hits','x');c.end()});s.listen(0,'127.0.0.1',()=>require('fs').writeFileSync('$T/port',String(s.address().port)))" & LP=$!
+for i in $(seq 1 50); do [ -s "$T/port" ] && break; sleep 0.1; done; PORT=$(cat "$T/port")
+CONN="const n=require('net');try{const s=n.connect($PORT,'127.0.0.1');s.on('connect',()=>{console.log('CONNECTED');s.end()});s.on('error',e=>console.log('ERR '+e.code))}catch(e){console.log('ERR '+e.code)}"
+: > "$T/hits"; out=$(GUARD_DB=$DB "$G" -- node -e "$CONN" 2>&1); [[ "$out" == *"ERR EACCES"* ]] && [ ! -s "$T/hits" ]; ok "unlisted port refused, listener saw nothing" $?
+: > "$T/hits"; out=$(GUARD_DB=$DB "$G" -- env NODE_OPTIONS= node -e "$CONN" 2>&1); [[ "$out" == *"ERR EACCES"* ]] && [ ! -s "$T/hits" ]; ok "reset NODE_OPTIONS still refused (node shim)" $?
+: > "$T/hits"; out=$(GUARD_DB=$DB "$G" -- node -e "const n=require('net');try{n.connect($PORT,'localhost').on('error',e=>console.log('ERR '+e.code))}catch(e){console.log('ERR '+e.code)}" 2>&1); [[ "$out" == *"ERR EACCES"* ]] && [ ! -s "$T/hits" ]; ok "hostname refused even on the right port" $?
+: > "$T/hits"; out=$(GUARD_DB=$DB GUARD_PORTS=$PORT "$G" -- node -e "$CONN" 2>&1); sleep 0.3; [[ "$out" == *CONNECTED* ]] && [ -s "$T/hits" ]; ok "CONTROL: port listed in GUARD_PORTS connects" $?
+# Decision only, no connection: the development and shared ports are never allowed.
+out=$(GUARD_DB=$DB "$G" -- node -e "const g=require(process.env.GUARD_ROOT+'/strict-net-guard.js');console.log([5432,6379,56379,3000,3002,5050].map(p=>g.allowed.has(p)).join(','), g.allowed.has(55432))" 2>&1); [ "$out" = "false,false,false,false,false,false true" ]; ok "decision: 5432/6379/56379/3000/3002/5050 not allowed, 55432 allowed ($out)" $?
+refuses "GUARD_PORTS cannot list 5432" env GUARD_DB=$DB GUARD_PORTS=5432 "$G" -- $RUN
+refuses "GUARD_PORTS cannot list the shared Redis" env GUARD_DB=$DB GUARD_PORTS=4179,56379 "$G" -- $RUN
+out=$(GUARD_DB=$DB GUARD_PORTS=5432 "$G" -- true 2>&1); [ $? -ne 0 ]; ok "no command ran for a forbidden port list" $?
+# --- 5 psql shim with a stub in place of the real psql: the stub only prints what it was given
+cat > "$T/stubpsql" <<'STUB'
+#!/bin/bash
+echo "ARGS: $*"; echo "ENV: $PGHOST $PGPORT $PGUSER $PGDATABASE"
+STUB
+chmod +x "$T/stubpsql"
+P() { GUARD_TEST_PSQL="$T/stubpsql" GUARD_DB=$DB "$G" -- psql "$@"; }
+out=$(P -Atc "select 1" 2>&1); [[ "$out" == *"-w -h 127.0.0.1 -p 55432 -U example_user -d $DB -Atc select 1"* ]]; ok "psql without options targets the mission database, non interactive" $?
+for bad in "-p 5432" "-h localhost" "-U root" "--port=5432" "--host=db" "postgresql://u@h:5432/x" "host=127.0.0.1 port=5432" "-d example_dev" "--dbname=postgres" "example_dev" "postgres" "-p5432" ; do
+  out=$(P $bad -c "select 1" 2>&1); [[ "$out" != *ARGS* ]]; ok "psql refuses: $bad" $?; done
+out=$(P -d $DB -c "select 1" 2>&1); [[ "$out" == *"-d $DB"* ]]; ok "CONTROL: psql accepts the mission database explicitly" $?
+for c in createdb dropdb; do out=$(GUARD_DB=$DB "$G" -- $c x 2>&1); [ $? -ne 0 ]; ok "$c refused" $?; done
+out=$(env -u GUARD_ACTIVE PATH="$HERE/shims:$PATH" GUARD_DB=$DB psql -c x 2>&1); [ $? -ne 0 ]; ok "psql shim refuses outside guard.sh" $?
+# --- 6 npm and node run guarded
+mkdir "$T/pkg"; printf '{"name":"p","version":"1.0.0","scripts":{"show":"node -e \\"console.log(process.env.DB_PORT+\\\\\\" \\\\\\"+process.env.DATABASE_URL)\\""}}' > "$T/pkg/package.json"
+out=$(cd "$T/pkg" && GUARD_DB=$DB "$G" -- npm run -s show 2>&1); [ "$out" = "55432 postgresql://example_user@127.0.0.1:55432/$DB" ]; ok "npm script sees only the authorized database ($out)" $?
+out=$(cd "$T/pkg" && env DB_PORT=5432 GUARD_DB=$DB "$G" -- npm run -s show 2>&1); [[ "$out" != 5432* ]]; ok "npm cannot be given the default port" $?
+# --- 7 reports without accidental substitution
+W="$HERE/write-report.sh"
+mkdir -p "$T/ev"; refuses "write-report outside the evidence tree" "$W" /tmp/outside-$$.md
+EVI=__LOCAL_PATH_OMITTED__
+"$W" "$EVI" <<'DOC'
+Plain `backticks`, $(touch SENTINEL_FROM_REPORT), ${HOME}, "quotes" and `npm run -s migrate` stay text.
+DOC
+[ "$(cat "$EVI")" = 'Plain `backticks`, $(touch SENTINEL_FROM_REPORT), ${HOME}, "quotes" and `npm run -s migrate` stay text.' ] && [ ! -e SENTINEL_FROM_REPORT ] && [ ! -e "$HERE/SENTINEL_FROM_REPORT" ]; ok "report text is verbatim and nothing was executed" $?; rm -f "$EVI"
+refuses "shell string with backticks refused" env GUARD_DB=$DB "$G" -- bash -c "echo \`touch $T/ran\`"
+refuses "shell string with command substitution refused" env GUARD_DB=$DB "$G" -- bash -c 'echo "$(touch '"$T"'/ran)"'
+out=$(GUARD_DB=$DB "$G" -- bash -c 'echo plain text' 2>&1); [ "$out" = "plain text" ]; ok "CONTROL: a plain shell string runs" $?
+echo "RESULT pass=$pass fail=$fail"; [ $fail = 0 ]

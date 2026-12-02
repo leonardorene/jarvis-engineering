@@ -1,0 +1,4 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# Re-adds the preload even when a child resets NODE_OPTIONS.
+exec "${GUARD_REAL_NODE:?node shim used outside guard.sh}" --require "$GUARD_ROOT/strict-net-guard.js" "$@"

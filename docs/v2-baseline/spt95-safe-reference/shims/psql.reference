@@ -1,0 +1,16 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# psql only for the mission database on 127.0.0.1:55432, never interactive for a password.
+[ "${GUARD_ACTIVE:-}" = 1 ] || { echo "psql shim: outside guard.sh" >&2; exit 64; }
+DB="$GUARD_DB"; args=("$@"); keep=(); has_db=0; i=0
+while [ $i -lt ${#args[@]} ]; do a="${args[$i]}"
+  case "$a" in
+    -h|--host|-p|--port|-U|--username|--host=*|--port=*|--username=*|-h?*|-p?*|-U?*) echo "psql shim: $a is not allowed" >&2; exit 64;;
+    -d|--dbname) i=$((i + 1)); [ "${args[$i]:-}" = "$DB" ] || { echo "psql shim: database not authorized" >&2; exit 64; }; has_db=1; keep+=(-d "$DB");;
+    --dbname=*) [ "${a#--dbname=}" = "$DB" ] || { echo "psql shim: database not authorized" >&2; exit 64; }; has_db=1; keep+=("$a");;
+    *://*|*host=*|*port=*|*service=*|*dbname=*) echo "psql shim: connection string not allowed" >&2; exit 64;;
+    *) if [[ "$a" =~ ^(postgres|template[01]|example_[a-z0-9_]+)$ ]] && [ "$a" != "$DB" ]; then echo "psql shim: database not authorized" >&2; exit 64; fi; keep+=("$a");;
+  esac; i=$((i + 1)); done
+[ $has_db = 1 ] || keep=(-d "$DB" "${keep[@]}")
+[ -n "${GUARD_REAL_PSQL:-}" ] || { echo "psql shim: no psql" >&2; exit 69; }
+exec "$GUARD_REAL_PSQL" -w -h 127.0.0.1 -p 55432 -U example_user "${keep[@]}"

@@ -1,0 +1,10 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# Writes stdin verbatim to a file under the SPT-95 evidence tree. Use with a quoted heredoc:
+#   write-report.sh path <<'DOC'  ...text with `backticks` and $(...)...  DOC
+set -u
+ROOT=__LOCAL_PATH_OMITTED__
+dest="${1:-}"; [ -n "$dest" ] || { echo "usage: write-report.sh path" >&2; exit 64; }
+mkdir -p "$(dirname "$dest")"; full="$(cd "$(dirname "$dest")" && pwd)/$(basename "$dest")"
+case "$full" in "$ROOT"/*) ;; *) echo "write-report: outside the evidence tree" >&2; exit 64;; esac
+cat > "$full"
