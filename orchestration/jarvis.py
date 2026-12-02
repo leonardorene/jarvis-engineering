@@ -31,7 +31,7 @@ EVENT_VERSION = '1.0'
 SUPPORTED_CONTRACTS = {'1.0'}
 EVENT_TYPES = ('mission.created', 'stage.completed', 'routing.decided', 'checkpoint.recorded', 'agent.state', 'mission.completed', 'mission.blocked')
 STAGES = ('discovery', 'context', 'readiness', 'planning', 'routing', 'delegation', 'checkpoint', 'recovery', 'validation', 'evidence', 'learning', 'recommendation')
-PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'continuity_journal.py', 'continuity_authority.py', 'discovery_gate.py', 'resource_policy.py', 'quality_gate.py', 'operations_intel.py', 'factory_plan.py', 'delegation_policy.py', 'evidence_handoff.py', 'offline_demo.py', 'budget_capacity.py', 'recovery_policy.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
+PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'continuity_journal.py', 'continuity_authority.py', 'discovery_gate.py', 'resource_policy.py', 'quality_gate.py', 'operations_intel.py', 'factory_plan.py', 'delegation_policy.py', 'evidence_handoff.py', 'paired_evaluation.py', 'offline_demo.py', 'budget_capacity.py', 'recovery_policy.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
 
 
 def _now(): return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -275,6 +275,7 @@ def main(argv=None):
     p.add_argument('--home')
     sub = p.add_subparsers(dest='cmd', required=True)
     sub.add_parser('offline-demo', help='Run integrated v2 synthetic validation; no native dispatch')
+    q = sub.add_parser('evaluate-pairs', help='Descriptive frozen-design evaluation; no policy promotion'); q.add_argument('design'); q.add_argument('measurements')
     sub.add_parser('doctor'); sub.add_parser('compat'); sub.add_parser('smoke'); sub.add_parser('routing-history')
     e = sub.add_parser('emit'); e.add_argument('type'); e.add_argument('mission'); e.add_argument('--data', default='{}')
     m = sub.add_parser('mission'); m.add_argument('mission')
@@ -288,6 +289,11 @@ def main(argv=None):
     v = sub.add_parser('verify'); v.add_argument('target')
     a = p.parse_args(argv)
     if a.cmd == 'offline-demo': out = __import__('offline_demo').run()
+    elif a.cmd == 'evaluate-pairs':
+        try:
+            out = __import__('paired_evaluation').compare(json.loads(Path(a.design).read_text()), json.loads(Path(a.measurements).read_text()))
+        except (ValueError, OSError, TypeError, KeyError, AttributeError) as exc:
+            print(json.dumps({'ok': False, 'error': str(exc)})); return 1
     elif a.cmd == 'doctor': out = doctor(Path(a.home) if a.home else None)
     elif a.cmd == 'compat': out = compat()
     elif a.cmd == 'smoke': out = smoke()
