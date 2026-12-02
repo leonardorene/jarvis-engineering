@@ -99,6 +99,17 @@ class PlatformTests(unittest.TestCase):
             root = Path(d); (root / 'contracts').mkdir(); (root / 'contracts' / 'x.json').write_text(json.dumps({'version': '9.0'}))
             self.assertEqual(jarvis.compat(root)['unsupported'], ['x.json']); self.assertFalse(jarvis.doctor(root=root)['ok'])
 
+    def test_role_policy_version_compatibility_is_scoped(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); contracts = root / 'contracts'; contracts.mkdir()
+            role = contracts / 'role-routing-policy.json'
+            role.write_text(json.dumps({'version': '1.1'}))
+            self.assertTrue(jarvis.compat(root)['ok'])
+            (contracts / 'other.json').write_text(json.dumps({'version': '1.1'}))
+            self.assertEqual(jarvis.compat(root)['unsupported'], ['other.json'])
+            role.write_text(json.dumps({'version': '1.0'}))
+            self.assertEqual(jarvis.compat(root)['unsupported'], ['other.json', 'role-routing-policy.json'])
+
     def test_install_upgrade_rollback_and_tamper(self):
         with tempfile.TemporaryDirectory() as d:
             t = Path(d)

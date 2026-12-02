@@ -99,8 +99,14 @@ def contract_versions(root=ROOT):
 
 def compat(root=ROOT):
     vs = contract_versions(root)
-    return {'ok': all(v is None or v in SUPPORTED_CONTRACTS for v in vs.values()), 'supported': sorted(SUPPORTED_CONTRACTS),
-            'unsupported': sorted(k for k, v in vs.items() if v is not None and v not in SUPPORTED_CONTRACTS),
+    # The role router consumes the new profile-based policy only. Do not
+    # globally allow new versions of unrelated contracts.
+    specific = {'role-routing-policy.json': {'1.1'}}
+    unsupported = sorted(k for k, v in vs.items()
+                         if v is not None and v not in specific.get(k, SUPPORTED_CONTRACTS))
+    return {'ok': not unsupported, 'supported': sorted(SUPPORTED_CONTRACTS),
+            'supported_by_contract': {k: sorted(v) for k, v in specific.items()},
+            'unsupported': unsupported,
             'unversioned': sorted(k for k, v in vs.items() if v is None)}
 
 

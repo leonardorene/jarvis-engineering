@@ -1,0 +1,15 @@
+# SPT-81 pilot — reported technical acceptance, 2026-12-02
+
+Source: operator reports in conversation, not independently inspected Mac artifacts. Final local candidate 4768284 (abbreviated), generation 4 reviewer Codex CLI Astra Medium APPROVE; journal reported_accepted. Owner final acceptance and delivery not established. No push/merge/deploy/Linear mutation reported. Candidate/worktree reported clean. Preserve full SHA, journal/evidence manifests and actual reviewer output in local archive; do not rewrite history.
+
+## Observed outcomes
+Baseline 629 passed/2 failed/0 skipped. Generation 1 663/2/0, generation 2 final 680/2/0, generation 3 708/2/0, generation 4 718/2 (skip count not explicitly stated in final report). +89 passing tests from baseline. Known failures calendar monthly cycle and dashboard isJoinNow remain. Reviewer did not run full suite; relied on Root evidence. G4 final review 1m22s, ~194k input (~173k cached), ~1.7k output. One non-blocking minor: upload-error expectations only tested in English, translations reported correct in all four locales. No fifth automatic correction cycle.
+
+## Budget and attribution
+Codex observed 5h 0→19→36→50→53%; weekly 0→3→6→8→8%. G4 review delta +3 pp, within authorized cumulative 70 pp short/20 pp weekly. Shared account observations are not per-agent attribution. G3 review 642k input (587k cached), 3.3k output, +14 pp interval; G4 review ~70% fewer input tokens and ~79% lower observed short-window delta, different review scopes, not controlled comparison. Claude last reported 17% short/61% weekly before G4; final usage unknown, collect via supported native /usage without inference. Copilot Root consumption unknown, no fabricated estimates. No controlled baseline vs v1, no measured productivity multiplier.
+
+## Delivery boundary
+SPT-81 UI pilot approved by reviewer; owner acceptance pending. Spanish Explore screenshot and separately authorized site publication, preexisting funnel G4-4, legacy strings outside scope and non-blocking upload test minor remain tracked follow-ups. Baseline failures remain known. No production or Linear changes, no new agents. Do not conflate final reported acceptance with verified native authority or whole issue Done. Archive 27 learning items verbatim from actual operator report; not all items available here. Obtain sanitized report with actual logs/metrics including missing values, no raw credentials, personal content or sensitive transcripts.
+
+## Engineering priorities
+Preventive quality/semantic acceptance, impact mapping, strict per-file deterministic operation scope; bounded rework and directed review; explicit provider/harness/model identity and per-account native usage fallback; calibrated budget ranges, long-running supervisor, distinct dispatch intent/start/end receipts; maintenance/reliability with adapter compatibility tests. Current explicit routing remains candidate-only and manual Root pinned. Release/upgrade requires CI and isolated Mac validation; no autonomous GO from this pilot alone.
