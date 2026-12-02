@@ -28,11 +28,25 @@ def _unique_strings(v):
     return isinstance(v, list) and all(_text(x) for x in v) and len(v) == len(set(v))
 
 
-def _out(reason, candidate=None, excluded=None):
+def _out(reason, candidate=None, excluded=None, alternatives=None, profile=None):
     return {"decision": "candidate" if candidate else "defer", "reason": reason,
             "candidate": candidate, "excluded": excluded or [],
+            "alternatives": alternatives or [], "routing_profile": profile,
+            "policy_version": POLICY["version"],
             "authorizes_execution": False, "reservation_created": False,
             "native_identity_verified": False}
+
+
+def _profile(request):
+    advanced = (request["risk"] in POLICY["escalation_risks"]
+                or request["complexity"] == "high")
+    if request["role"] == "reviewer":
+        return "reviewer_critical" if advanced else "reviewer_standard"
+    if advanced:
+        return "executor_advanced"
+    if request["complexity"] == "low" and request["risk"] == "low":
+        return "executor_economy"
+    return "executor_standard"
 
 
 def recommend(request, records, catalog, journal, now=None):
@@ -47,7 +61,7 @@ def recommend(request, records, catalog, journal, now=None):
         if (not isinstance(now, datetime) or now.tzinfo is None or now.utcoffset() is None
                 or not isinstance(request, dict) or set(request) != REQUEST
                 or type(request["suspended"]) is not bool
-                or request["role"] not in POLICY["roles"]
+                or request["role"] not in ("root", "executor", "reviewer")
                 or request["complexity"] not in providers.TIERS
                 or request["risk"] not in ("low", "medium", "high", "critical")
                 or not _unique_strings(request["required_capabilities"])
@@ -57,6 +71,8 @@ def recommend(request, records, catalog, journal, now=None):
             return _out("invalid_request")
         if request["suspended"]:
             return _out("mission_suspended")
+        if request["role"] == "root":
+            return _out("manual_root_pinned")
         if not isinstance(records, list) or not records or not isinstance(catalog, list):
             return _out("registry_or_catalog_missing")
         registry = {}
@@ -68,15 +84,13 @@ def recommend(request, records, catalog, journal, now=None):
                 return _out("unknown_or_duplicate_provider")
             registry[p] = r
         holds = list(budget_capacity.active_holds(journal.read()).values())
-        role = POLICY["roles"][request["role"]]
-        escalated = request["risk"] in POLICY["escalation_risks"] or request["complexity"] == "high"
+        profile = _profile(request)
+        role = POLICY["profiles"][profile]
         tier_min = max(providers.TIERS.index(role["minimum_tier"]),
-                       providers.TIERS.index(request["complexity"]),
-                       2 if escalated else 0)
+                       providers.TIERS.index(request["complexity"]))
         effort_min = max(providers.LEVELS.index(role["minimum_reasoning"]),
-                         providers.LEVELS.index(request["complexity"]),
-                         2 if escalated else 0)
-        prefs = role.get("critical_preferences", role["preferences"]) if escalated else role["preferences"]
+                         providers.LEVELS.index(request["complexity"]))
+        prefs = role["preferences"]
         options, excluded, seen = [], [], set()
         for row in catalog:
             if (not isinstance(row, dict) or set(row) != CATALOG
@@ -112,6 +126,10 @@ def recommend(request, records, catalog, journal, now=None):
                     or set(matches[0]["reasoning"]) != set(row["reasoning"])):
                 skip("catalog_registry_model_mismatch")
                 continue
+            model_key = [p, row["model"]]
+            if model_key not in prefs:
+                skip("model_not_in_reviewed_routing_profile")
+                continue
             tier = providers.TIERS.index(row["tier"])
             levels = [l for l in providers.LEVELS[effort_min:] if l in row["reasoning"]]
             if tier < tier_min or not levels or not set(request["required_capabilities"]) <= set(row["capabilities"]):
@@ -126,15 +144,16 @@ def recommend(request, records, catalog, journal, now=None):
                 continue
             weekly = capacity["windows"]["weekly"]["used_pp"]
             economy = 2 if weekly >= 90 else 1 if weekly >= 80 else 0
-            family_key = [p, row["family"]]
-            preference = prefs.index(family_key) if family_key in prefs else len(prefs)
+            preference = prefs.index(model_key)
             choice = {"role": request["role"], "provider": p, "harness": row["harness"],
                       "account_id": row["account_id"], "model": row["model"], "reasoning": levels[0],
                       "tier": row["tier"], "catalog_source": row["source_ref"],
                       "capacity": capacity["windows"], "independent_agent_required": request["role"] == "reviewer"}
             options.append(((economy, preference, tier, providers.LEVELS.index(levels[0]), p, row["model"]), choice))
         if not options:
-            return _out("no_eligible_role_candidate", excluded=excluded)
-        return _out("fresh_catalog_and_capacity_candidate", min(options, key=lambda x: x[0])[1], excluded)
+            return _out("no_eligible_role_candidate", excluded=excluded, profile=profile)
+        ranked = [choice for _, choice in sorted(options, key=lambda x: x[0])]
+        return _out("fresh_catalog_and_capacity_candidate", ranked[0], excluded,
+                    alternatives=ranked[1:], profile=profile)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError, OSError, JournalError):
         return _out("invalid_or_unverifiable_input")

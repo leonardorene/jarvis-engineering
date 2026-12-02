@@ -1,0 +1,15 @@
+# Role routing v1.1 — economic and explicit model fallback
+
+This change applies to current Jarvis RC correction branch, not a new major version. Owner's Copilot Root remains a manual pinned role; route-role returns defer/manual_root_pinned instead of replacing it. Codex/Claude Code only are eligible native executor/reviewer harnesses, not Copilot's embedded model with the same vendor name. Model IDs/aliases in policy are proposed preferences drawn from reported catalogs/session evidence; never proof of present availability or equivalence. Every candidate still needs fresh catalog, exact account/model binding, reviewed capability/tier/effort and complete provider-specific capacity plan including active holds. Unreviewed/unlisted IDs do not route. Aliases are exact strings, not wildcard family matches; do not assume access to a particular Claude release behind an alias.
+
+Profiles:
+- low complexity + low risk executor: Luna/Haiku first; if unavailable or insufficient, Sol/Sonnet; Terra and older Sol only with required reviewed capabilities; advanced models last.
+- standard executor: Sol 6.2, Sonnet, reviewed older Sol/Terra, then Astra/Opus.
+- advanced executor: Sol/Sonnet only if catalog marks tier high and high effort available; then Opus/Astra; no downgrade below high. 
+- standard reviewer: Sonnet/Sol, advanced models last; independent agent required.
+- critical reviewer: Opus/Astra then eligible high-tier Sol/Sonnet, high effort required. No lowering required capabilities for economy.
+- deterministic operations: do not invoke a model for formatting, hashing, scope verification, tests, etc. Root uses scripts; this router selects only when a model is needed.
+
+route-role output includes routing_profile, policy_version, candidate, alternatives (individually eligible ranked at same observation, not a batch admission), excluded. Normal weekly capacity remains prioritized before economy, then policy model rank. This is candidate-only, not a fallback executor: no launches/reservation/retry, native identity or spending authorization. Before any fallback recompute from fresh evidence and holds, respect shared provider-account quotas and mission cumulative budgets; failed/uncertain effects must be reconciled, never switch while previous agent might still write. Reviewer's separate agent identity, actual effective containment, spend and current model-scoped limits remain admission requirements. No automatic model substitution or Root change. No claims of measured equivalence, cost or productivity; tier/effort and ordering must be calibrated on paired tasks. No reduction of existing risk controls. Existing manual pilot operates separately until native identity and authority are proven.
+
+Validation: synthetic regression cases for exact IDs, economic eligibility, independent reviewer, shared quota, unknown model, advanced no downgrade, pinned Root, plus previous gates. Run CI and Mac isolated test; no install/main change. This policy does not change the frozen SPT-81 candidate or journals.

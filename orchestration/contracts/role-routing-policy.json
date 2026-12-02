@@ -1,67 +1,289 @@
 {
-  "version": "1.0",
+  "version": "1.1",
   "mode": "candidate_only",
-  "roles": {
-    "root": {
-      "minimum_tier": "medium",
-      "minimum_reasoning": "medium",
-      "preferences": [
-        [
-          "claude",
-          "sonnet"
-        ],
-        [
-          "codex",
-          "gpt-6.2"
-        ]
-      ]
-    },
-    "executor": {
-      "minimum_tier": "medium",
-      "minimum_reasoning": "medium",
-      "preferences": [
-        [
-          "codex",
-          "gpt-6.2"
-        ],
-        [
-          "claude",
-          "sonnet"
-        ]
-      ]
-    },
-    "reviewer": {
-      "minimum_tier": "medium",
-      "minimum_reasoning": "medium",
-      "preferences": [
-        [
-          "claude",
-          "sonnet"
-        ],
-        [
-          "codex",
-          "gpt-6.2"
-        ]
-      ],
-      "critical_preferences": [
-        [
-          "claude",
-          "opus"
-        ],
-        [
-          "codex",
-          "gpt-6.2"
-        ]
-      ]
-    }
+  "manual_root": {
+    "harness": "copilot",
+    "automatic_replacement": false
+  },
+  "allowed_harnesses": {
+    "claude": "claude",
+    "codex": "codex"
   },
   "escalation_risks": [
     "high",
     "critical"
   ],
-  "allowed_harnesses": {
-    "claude": "claude",
-    "codex": "codex"
+  "profiles": {
+    "executor_economy": {
+      "minimum_tier": "low",
+      "minimum_reasoning": "low",
+      "preferences": [
+        [
+          "codex",
+          "gpt-6-luna"
+        ],
+        [
+          "codex",
+          "gpt-5.6-luna"
+        ],
+        [
+          "claude",
+          "haiku"
+        ],
+        [
+          "claude",
+          "claude-haiku-4-5-20251001"
+        ],
+        [
+          "codex",
+          "gpt-6.2-sol"
+        ],
+        [
+          "claude",
+          "sonnet"
+        ],
+        [
+          "claude",
+          "claude-sonnet-5-5"
+        ],
+        [
+          "claude",
+          "claude-sonnet-5"
+        ],
+        [
+          "claude",
+          "claude-sonnet-4-6"
+        ],
+        [
+          "codex",
+          "gpt-6.1-terra"
+        ],
+        [
+          "codex",
+          "gpt-6.1-sol"
+        ],
+        [
+          "codex",
+          "gpt-6-sol"
+        ],
+        [
+          "codex",
+          "gpt-6.2-astra"
+        ],
+        [
+          "claude",
+          "opus"
+        ],
+        [
+          "claude",
+          "claude-opus-5-5"
+        ],
+        [
+          "claude",
+          "claude-opus-5"
+        ]
+      ]
+    },
+    "executor_standard": {
+      "minimum_tier": "medium",
+      "minimum_reasoning": "medium",
+      "preferences": [
+        [
+          "codex",
+          "gpt-6.2-sol"
+        ],
+        [
+          "claude",
+          "sonnet"
+        ],
+        [
+          "claude",
+          "claude-sonnet-5-5"
+        ],
+        [
+          "claude",
+          "claude-sonnet-5"
+        ],
+        [
+          "claude",
+          "claude-sonnet-4-6"
+        ],
+        [
+          "codex",
+          "gpt-6.1-sol"
+        ],
+        [
+          "codex",
+          "gpt-6-sol"
+        ],
+        [
+          "codex",
+          "gpt-6.1-terra"
+        ],
+        [
+          "codex",
+          "gpt-6.2-astra"
+        ],
+        [
+          "claude",
+          "opus"
+        ],
+        [
+          "claude",
+          "claude-opus-5-5"
+        ],
+        [
+          "claude",
+          "claude-opus-5"
+        ]
+      ]
+    },
+    "executor_advanced": {
+      "minimum_tier": "high",
+      "minimum_reasoning": "high",
+      "preferences": [
+        [
+          "codex",
+          "gpt-6.2-sol"
+        ],
+        [
+          "claude",
+          "sonnet"
+        ],
+        [
+          "claude",
+          "claude-sonnet-5-5"
+        ],
+        [
+          "claude",
+          "claude-sonnet-5"
+        ],
+        [
+          "claude",
+          "claude-sonnet-4-6"
+        ],
+        [
+          "claude",
+          "opus"
+        ],
+        [
+          "claude",
+          "claude-opus-5-5"
+        ],
+        [
+          "claude",
+          "claude-opus-5"
+        ],
+        [
+          "codex",
+          "gpt-6.2-astra"
+        ],
+        [
+          "codex",
+          "gpt-6-astra"
+        ]
+      ]
+    },
+    "reviewer_standard": {
+      "minimum_tier": "medium",
+      "minimum_reasoning": "medium",
+      "preferences": [
+        [
+          "claude",
+          "sonnet"
+        ],
+        [
+          "claude",
+          "claude-sonnet-5-5"
+        ],
+        [
+          "claude",
+          "claude-sonnet-5"
+        ],
+        [
+          "claude",
+          "claude-sonnet-4-6"
+        ],
+        [
+          "codex",
+          "gpt-6.2-sol"
+        ],
+        [
+          "codex",
+          "gpt-6.1-sol"
+        ],
+        [
+          "codex",
+          "gpt-6-sol"
+        ],
+        [
+          "codex",
+          "gpt-6.2-astra"
+        ],
+        [
+          "claude",
+          "opus"
+        ],
+        [
+          "claude",
+          "claude-opus-5-5"
+        ],
+        [
+          "claude",
+          "claude-opus-5"
+        ]
+      ]
+    },
+    "reviewer_critical": {
+      "minimum_tier": "high",
+      "minimum_reasoning": "high",
+      "preferences": [
+        [
+          "claude",
+          "opus"
+        ],
+        [
+          "claude",
+          "claude-opus-5-5"
+        ],
+        [
+          "claude",
+          "claude-opus-5"
+        ],
+        [
+          "codex",
+          "gpt-6.2-astra"
+        ],
+        [
+          "codex",
+          "gpt-6.2-sol"
+        ],
+        [
+          "claude",
+          "sonnet"
+        ],
+        [
+          "claude",
+          "claude-sonnet-5-5"
+        ],
+        [
+          "claude",
+          "claude-sonnet-5"
+        ],
+        [
+          "claude",
+          "claude-sonnet-4-6"
+        ],
+        [
+          "codex",
+          "gpt-6-astra"
+        ]
+      ]
+    }
   },
-  "note": "Family preferences are not model IDs. Resolve exact harness and model ID from fresh controller-provided catalog and registry; require full independent window plan and active journal holds. Prefer normal weekly capacity before economy. Never dispatch, authenticate, or authorize additional spend."
+  "notes": [
+    "Initial reviewed preference proposal, not measured equivalence. Exact IDs/aliases must be present in fresh catalog with reviewed capability/tier/effort mapping; aliases are not invented model availability. Unlisted models deferred pending reviewed policy update.",
+    "Prefer normal weekly capacity over economy windows, then explicit model order. Low tier only for low-risk low-complexity executor. No downgrade below required capability/tier/effort. Critical reviewer and high complexity/risk require high tier and effort.",
+    "All models on same provider account share provider budget. Ranked alternatives are individually eligible at observation time, not reservations or an authorization to launch. Re-evaluate before fallback. Manual root remains Copilot; no automatic replacement. Copilot model vendor never determines billed provider."
+  ]
 }
