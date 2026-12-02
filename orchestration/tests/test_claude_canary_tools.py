@@ -88,3 +88,41 @@ class CanaryToolsTests(unittest.TestCase):
         self.assertNotIn("private-token",str(before))
         self.assertNotIn("DO_NOT_READ",str(before))
         self.assertFalse(delta["complete_effect_audit"])
+
+    def test_fixed_categories_hide_arbitrary_names_and_report_changes(self):
+        home=self.parent/"classified-home";home.mkdir()
+        claude=home/".claude";claude.mkdir()
+        sessions=claude/"sessions";sessions.mkdir()
+        secret=sessions/"private-session-id";secret.write_text("before")
+        unknown=claude/"private-account-name";unknown.write_text("before")
+        before=c.inventory(self.root,home)
+        secret.write_text("after longer")
+        unknown.write_text("after longer")
+        after=c.inventory(self.root,home)
+        delta=c.compare(before,after)
+        self.assertEqual(delta["changes_by_category"][".claude/sessions"]["changed"],1)
+        self.assertEqual(delta["changes_by_category"]["other"]["changed"],1)
+        self.assertNotIn("private-session-id",str(after))
+        self.assertNotIn("private-account-name",str(delta))
+        self.assertFalse(delta["classification_is_authorization"])
+
+    def test_legacy_metadata_upgrade_does_not_create_false_diff(self):
+        home=self.parent/"legacy-home";home.mkdir()
+        (home/".claude").mkdir()
+        (home/".claude.json").write_text("{}")
+        after=c.inventory(self.root,home)
+        before={**after,"entries":{k:{x:y for x,y in v.items() if x!="category"}
+                                  for k,v in after["entries"].items()}}
+        self.assertEqual(c.compare(before,after)["changed"],[])
+        self.assertEqual(c.compare(before,before)["changes_by_category"],{})
+        empty={**before,"entries":{}}
+        delta=c.compare(before,empty)
+        self.assertEqual(delta["changes_by_category"]["unclassified_legacy"]["removed"],len(before["entries"]))
+
+    def test_unknown_category_not_echoed(self):
+        row={"kind":"file","mtime_ns":1,"size":1,"category":"private-name"}
+        before={"entries":{},"active_hashes":{},"pending_count":0}
+        after={**before,"entries":{"fixture":row}}
+        delta=c.compare(before,after)
+        self.assertEqual(delta["changes_by_category"],{"other":{"added":1,"removed":0,"changed":0}})
+        self.assertNotIn("private-name",str(delta))

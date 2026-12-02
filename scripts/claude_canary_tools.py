@@ -35,6 +35,22 @@ MAX_INPUT = 256 * 1024
 MAX_LOG = 256 * 1024
 MAX_ENTRIES = 50000
 PHASES = ("SessionStart", "Stop", "SessionEnd")
+# Fixed labels only; arbitrary first-level names may contain private data.
+INVENTORY_CATEGORIES = (".claude", ".claude.json", ".claude/session-env",
+                        ".claude/sessions", ".claude/projects",
+                        ".claude/plugins", ".claude/settings.json",
+                        "other", "unclassified_legacy")
+
+
+def inventory_category(relative):
+    parts = Path(relative).parts
+    if len(parts) == 1 and parts[0] in (".claude", ".claude.json"):
+        return parts[0]
+    if len(parts) >= 2 and parts[0] == ".claude":
+        prefix = "/".join(parts[:2])
+        if prefix in INVENTORY_CATEGORIES:
+            return prefix
+    return "other"
 
 
 def private_dir(path):
@@ -147,7 +163,8 @@ def inventory(root, home):
         relative = str(path.relative_to(home))
         kind = ("symlink" if stat.S_ISLNK(st.st_mode) else "directory"
                 if stat.S_ISDIR(st.st_mode) else "file" if stat.S_ISREG(st.st_mode) else "other")
-        entries[label(relative)] = {"kind":kind,"mtime_ns":st.st_mtime_ns,"size":st.st_size}
+        entries[label(relative)] = {"kind":kind,"mtime_ns":st.st_mtime_ns,"size":st.st_size,
+                                    "category":inventory_category(relative)}
         if kind == "directory":
             # Refuse a changed/symlinked directory before descending.
             if path.resolve() != path:
@@ -173,15 +190,33 @@ def inventory(root, home):
     pending = home / ".agents/jarvis-memory/state/pending"
     if pending.exists() and (pending.resolve()!=pending or not pending.is_dir()):
         raise ValueError("pending_path_unverified")
-    return {"status":"OBSERVED","entries":entries,"active_hashes":hashes,
+    return {"status":"OBSERVED","inventory_schema":2,
+            "entries":entries,"active_hashes":hashes,
             "pending_count":sum(1 for p in pending.iterdir()) if pending.is_dir() else 0,
             "authorizes_execution":False,"complete_effect_audit":False}
 
 
 def compare(before, after):
     a,b=before["entries"],after["entries"]
-    return {"added":sorted(b.keys()-a.keys()),"removed":sorted(a.keys()-b.keys()),
-            "changed":sorted(k for k in a.keys()&b.keys() if a[k]!=b[k]),
+    # Ignore classification metadata for the actual change comparison.
+    # Legacy snapshots stay readable; a missing label is never reconstructed.
+    def metadata(row):
+        return {k:row[k] for k in ("kind","mtime_ns","size")}
+    added=sorted(b.keys()-a.keys())
+    removed=sorted(a.keys()-b.keys())
+    changed=sorted(k for k in a.keys()&b.keys() if metadata(a[k])!=metadata(b[k]))
+    counts={}
+    for operation, keys, rows in (("added",added,b),("removed",removed,a),("changed",changed,b)):
+        for k in keys:
+            category=rows[k].get("category","unclassified_legacy")
+            if category not in INVENTORY_CATEGORIES:
+                category="other"
+            if operation=="changed" and "category" in a[k] and a[k]["category"]!=category:
+                category="other"
+            counts.setdefault(category,{"added":0,"removed":0,"changed":0})[operation]+=1
+    return {"added":added,"removed":removed,"changed":changed,
+            "changes_by_category":counts,
+            "classification_is_authorization":False,
             "active_hashes_equal":before["active_hashes"]==after["active_hashes"],
             "pending_before":before["pending_count"],"pending_after":after["pending_count"],
             "complete_effect_audit":False,"authorizes_execution":False}
