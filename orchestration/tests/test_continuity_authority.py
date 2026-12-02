@@ -8,7 +8,7 @@ import unittest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from continuity_authority import OfflineAuthority, artifact_digest, project
 from continuity_journal import ContinuityJournal
-from budget_capacity import reserve
+from budget_capacity import reserve, reconcile
 from test_budget_capacity import record, plan as budget_plan
 from test_native_budget import NOW
 
@@ -150,6 +150,28 @@ class AuthorityTests(unittest.TestCase):
         state = project(self.journal.read(), self.plan)
         self.assertEqual(state["activities"]["a"]["state"], "failed")
         self.assertEqual(len(state["failures"]), 1)
+
+    def test_active_claim_cannot_be_reconciled_away(self):
+        claim = self.claim()
+        def must_not_observe(*args):
+            self.fail("active claim must block before observation")
+        self.assertEqual(reconcile(self.journal, "r1", "release", must_not_observe, lambda: NOW)["reason"],
+                         "claim_not_terminal")
+        self.assertEqual(self.consume(claim)["decision"], "start_recorded")
+        self.assertEqual(reconcile(self.journal, "r1", "release", must_not_observe, lambda: NOW)["reason"],
+                         "claim_not_terminal")
+
+    def test_second_mission_cannot_claim_shared_account(self):
+        self.claim()
+        plan2 = {"mission_id": "m2", "mission_digest": "c" * 64,
+                 "activities": [{"id": "a", "depends_on": []}]}
+        self.assertEqual(self.authority.apply(plan2, "publish", "pub", self.identity,
+                                             manifest=self.checkpoint)["decision"], "published")
+        self.assertEqual(reserve(self.journal, "r2", plan2["mission_digest"], self.record,
+                                 budget_plan(), NOW)["decision"], "held")
+        result = self.authority.apply(plan2, "reserve", "claim", self.identity,
+                                      activity="a", reservation_id="r2")
+        self.assertEqual(result["reason"], "cross_mission_claim_conflict")
 
     def test_plan_change_and_cycle_rejected(self):
         changed = copy.deepcopy(self.plan)

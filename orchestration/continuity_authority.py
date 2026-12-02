@@ -46,7 +46,7 @@ def identity_ok(value):
     scopes = value["scope"]
     return (type(value["generation"]) is int and value["generation"] > 0
             and isinstance(scopes, list) and bool(scopes)
-            and all(isinstance(s, str) and s and providers.norm_scope(s) == s for s in scopes)
+            and all(isinstance(s, str) and s and providers.norm_scope(s) == s and s != ".." and not s.startswith("../") for s in scopes)
             and len(scopes) == len(set(scopes)) and scopes == sorted(scopes)
             and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", value["revision"]) is not None
             and Path(value["worktree"]).is_absolute()
@@ -304,9 +304,31 @@ class OfflineAuthority:
                 for other in state["activities"].values():
                     if other is not entry and other["state"] in ("reserved", "running", "uncertain"):
                         return answer("defer", "another_activity_holds_claim")
+                # Other missions share the journal. Default to one active
+                # claim per provider/account and reject overlapping worktrees.
+                terminal = {e["payload"].get("claim_id") for e in events
+                            if e["kind"] == PREFIX + "finish"}
+                for event in events:
+                    if event["kind"] != PREFIX + "reserve":
+                        continue
+                    claim = event["payload"]
+                    if claim["claim_id"] in terminal or claim["mission_id"] == plan["mission_id"]:
+                        continue
+                    other = claim["identity"]
+                    same_account = (other["provider"], other["account_id"]) == (identity["provider"], identity["account_id"])
+                    same_checkout = (other["host"], other["repository"], other["checkout_id"]) == (
+                        identity["host"], identity["repository"], identity["checkout_id"])
+                    shared_path = other["host"] == identity["host"] and (
+                        Path(other["worktree"]) == Path(identity["worktree"])
+                        or Path(other["worktree"]) in Path(identity["worktree"]).parents
+                        or Path(identity["worktree"]) in Path(other["worktree"]).parents)
+                    scope_conflict = other["repository"] == identity["repository"] and any(
+                        providers.scopes_overlap(x, y) for x in other["scope"] for y in identity["scope"])
+                    if same_account or same_checkout or shared_path or scope_conflict:
+                        return answer("defer", "cross_mission_claim_conflict")
                 reservation_event = "budget:reserve:" + str(reservation_id)
-                hold = next((e["payload"] for e in events if e["event_id"] == reservation_event
-                             and e["kind"] == budget_capacity.EVENT), None)
+                active_holds = budget_capacity.active_holds(events)
+                hold = active_holds.get(reservation_event)
                 if (hold is None or hold["mission_digest"] != plan["mission_digest"]
                         or (hold["provider"], hold["account_id"]) != (identity["provider"], identity["account_id"])):
                     return answer("defer", "capacity_hold_not_bound")
@@ -314,8 +336,7 @@ class OfflineAuthority:
                     if (e["kind"] == PREFIX + "reserve" and e["payload"].get("reservation_id") == reservation_id
                             and e["payload"].get("claim_id") != (entry["claim"] or {}).get("claim_id")):
                         return answer("defer", "capacity_hold_already_bound")
-                holds = [e["payload"] for e in events if e["kind"] == budget_capacity.EVENT
-                         and e["event_id"] != reservation_event]
+                holds = [h for eid, h in active_holds.items() if eid != reservation_event]
                 capacity = budget_capacity.evaluate(observation.get("provider_record"), hold["plan"], holds, now)
                 if (capacity["decision"] != "capacity_candidate"
                         or capacity["resets"] != hold["windows"]

@@ -1,0 +1,2 @@
+# Budget reconciliation and shared claims
+Offline synthetic reconciliation retains history and releases only a bound terminal claim or a verified never-started orphan after a fresh account sample taken after settlement. No implicit expiry on reset. Cross-mission active account/checkout/scope conflicts now block the offline kernel. Legacy providers still do not dispatch via this path. Explicit native attestation and real runtime integration remain open. CI checkout fetches history so the legacy differential test can run rather than skip. CI pending.

@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from budget_capacity import evaluate, reserve, EVENT
+from budget_capacity import evaluate, reserve, reconcile, _hold_digest, active_holds, EVENT
 from continuity_journal import ContinuityJournal
 from test_native_budget import rec, NOW, CHECKED, ISO
 import providers
@@ -138,6 +138,32 @@ class CapacityTests(unittest.TestCase):
 
     def test_malformed_prior_hold_blocks_all_new_capacity(self):
         self.check("defer", holds=[{"account_id": "acct-1"}])
+
+    def reconcile_fixture(self, **overrides):
+        def observe(rid, hold):
+            sample = record(20)
+            sample["budget"]["checked_at"] = "2026-11-29T19:19:00Z"
+            sample["budget"]["sampled_at"] = "2026-11-29T19:19:00Z"
+            return dict({"source": "trusted_offline_fixture", "reservation_event": rid,
+                         "hold_digest": _hold_digest(hold), "quiescent": True,
+                         "effects_reconciled": True, "never_started_verified": True,
+                         "proof_ref": "fixture:reconciliation", "settled_at": "2026-11-29T19:17:00Z",
+                         "checked_at": "2026-11-29T19:20:00Z", "provider_record": sample},
+                        **overrides)
+        return reconcile(self.journal, "first", "reconcile-1", observe, lambda: NOW)
+
+    def test_orphan_hold_requires_reconciliation_before_release(self):
+        self.assertEqual(self.hold()["decision"], "held")
+        self.assertEqual(self.reconcile_fixture(never_started_verified=False)["decision"], "defer")
+        self.assertEqual(self.reconcile_fixture(quiescent=False)["decision"], "defer")
+        self.assertEqual(self.reconcile_fixture(effects_reconciled=False)["decision"], "defer")
+        self.assertEqual(self.reconcile_fixture(settled_at="2026-11-29T19:19:00Z")["decision"], "defer")
+        self.assertEqual(self.reconcile_fixture(provider_record=record())["decision"], "defer")
+        self.assertEqual(self.reconcile_fixture()["decision"], "released")
+        self.assertEqual(active_holds(self.journal.read()), {})
+        self.assertEqual(self.reconcile_fixture()["decision"], "defer")
+        self.assertEqual(self.hold("second")["decision"], "held")
+        self.assertEqual(len(self.journal.read()), 4)
 
     def test_simultaneous_reservations_do_not_overbook(self):
         worker = """import json, sys

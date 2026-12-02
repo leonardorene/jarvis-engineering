@@ -2,7 +2,7 @@
 
 The legacy routing contract remains intact. A hold protects capacity between
 cooperative reservation consumers in one journal. Native source/account
-attestation, release/reconciliation and EC01 start authorization are separate
+attestation, live release/reconciliation and EC01 start authorization are separate
 gates. Holds do not expire on a reset and never imply permission to spend.
 """
 from datetime import datetime, timezone
@@ -17,6 +17,7 @@ from continuity_journal import JournalError
 WINDOWS = ("five_hour", "weekly")
 FIELDS = {"work_pp", "latency_pp", "closeout_pp"}
 EVENT = "budget.reservation.created"
+RELEASE = "budget.reservation.reconciled"
 HOLD_FIELDS = {"mission_digest", "provider", "account_id", "windows", "plan",
                "sampled_at", "source_ref"}
 
@@ -145,11 +146,106 @@ def evaluate(record, request, holds=(), now=None):
         return _out("defer", "invalid_or_unverified_capacity", detail=str(exc))
 
 
+def active_holds(events):
+    """Reconstruct outstanding holds. Never drop a malformed or orphan release."""
+    created, released = {}, set()
+    for event in events:
+        kind, eid, p = event["kind"], event["event_id"], event["payload"]
+        if kind == EVENT:
+            if not eid.startswith("budget:reserve:") or eid in created:
+                raise JournalError("invalid reservation history")
+            created[eid] = p
+        elif kind == RELEASE:
+            rid = p.get("reservation_event")
+            if (not isinstance(rid, str) or rid not in created or rid in released
+                    or p.get("hold_digest") != _hold_digest(created[rid])):
+                raise JournalError("invalid reservation reconciliation history")
+            released.add(rid)
+    return {eid: hold for eid, hold in created.items() if eid not in released}
+
+
+def _hold_digest(hold):
+    from continuity_journal import _hash
+    return _hash(hold)
+
+
+def reconcile(journal, reservation_id, request_id, observe, clock=None):
+    """Offline controller transaction. No live adapter or implicit release.
+
+    Trusted observation must establish the current account, final effect and
+    process state and a fresh sample after settlement, including across resets.
+    The callback belongs to the controller, not to an untrusted agent.
+    """
+    if not all(isinstance(i, str) and re.fullmatch(r"[A-Za-z0-9._-]{1,128}", i)
+               for i in (reservation_id, request_id)):
+        return _out("defer", "reconciliation_identity_invalid")
+    rid = "budget:reserve:" + reservation_id
+    eid = "budget:reconcile:" + request_id
+    clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def decide(events):
+        def defer(reason):
+            return _out("defer", reason), None
+
+        current = active_holds(events)
+        if any(e["event_id"] == eid for e in events):
+            return defer("reconciliation_already_recorded")
+        hold = current.get(rid)
+        if hold is None:
+            return defer("reservation_not_active")
+        claims = [e for e in events if e["kind"] == "ec:reserve"
+                  and e["payload"].get("reservation_id") == reservation_id]
+        if len(claims) > 1:
+            return defer("ambiguous_reservation_binding")
+        if claims:
+            claim = claims[0]["payload"]["claim_id"]
+            results = [e["payload"] for e in events if e["kind"] == "ec:finish"
+                       and e["payload"].get("claim_id") == claim]
+            if len(results) != 1 or results[0]["verdict"] not in ("passed", "failed"):
+                return defer("claim_not_terminal")
+        fact = observe(rid, hold)
+        if (not isinstance(fact, dict) or fact.get("source") != "trusted_offline_fixture"
+                or fact.get("reservation_event") != rid or fact.get("hold_digest") != _hold_digest(hold)
+                or fact.get("quiescent") is not True or fact.get("effects_reconciled") is not True
+                or not _text(fact.get("proof_ref"))):
+            return defer("reconciliation_evidence_unverified")
+        if not claims and fact.get("never_started_verified") is not True:
+            return defer("orphan_reservation_not_reconciled")
+        now = clock()
+        settled = providers._aware(fact.get("settled_at"))
+        checked = providers._aware(fact.get("checked_at"))
+        sample = fact.get("provider_record")
+        if (not isinstance(sample, dict) or providers.check_record(sample)
+                or "budget" not in sample):
+            return defer("fresh_account_sample_missing")
+        budget = sample["budget"]
+        sampled = providers._aware(budget.get("sampled_at"))
+        old_sample = providers._aware(hold["sampled_at"])
+        if (settled is None or checked is None or sampled is None or old_sample is None
+                or not old_sample <= settled < sampled <= checked <= now
+                or (now - checked).total_seconds() > 900
+                or not _fresh(budget, now) or not _fresh(sample["auth"], now)
+                or providers.sample_problems(budget, now)
+                or providers.provider_identity(sample["provider"]) != hold["provider"]
+                or sample["auth"].get("account_id") != hold["account_id"]
+                or budget.get("account_id") != hold["account_id"]):
+            return defer("sample_does_not_reconcile_reservation")
+        payload = {"reservation_event": rid, "hold_digest": _hold_digest(hold),
+                   "proof_ref": fact["proof_ref"], "settled_at": fact["settled_at"],
+                   "sampled_at": budget["sampled_at"], "source_ref": budget["source_ref"]}
+        return _out("released", "synthetic_reconciliation_recorded"), (eid, RELEASE, payload)
+
+    try:
+        return journal.transact(decide)
+    except (JournalError, OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
+        return _out("defer", "reconciliation_required", detail=str(exc))
+
+
 def reserve(journal, reservation_id, mission_digest, record, request, now=None):
     """Persist a full capacity hold with CAS; never admits or starts an agent.
 
     A conflicting append defers rather than retrying from an old snapshot.
-    Release is intentionally not implemented until reconciliation is integrated.
+    Release requires a separate verified reconciliation transaction.
     """
     if (not isinstance(reservation_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", reservation_id)
             or not isinstance(mission_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", mission_digest)):
@@ -159,7 +255,7 @@ def reserve(journal, reservation_id, mission_digest, record, request, now=None):
         events = journal.read()
         if any(event["event_id"] == event_id for event in events):
             return _out("defer", "reservation_already_exists")
-        holds = [event["payload"] for event in events if event["kind"] == EVENT]
+        holds = list(active_holds(events).values())
         decision = evaluate(record, request, holds, now)
         if decision["decision"] != "capacity_candidate":
             return decision
