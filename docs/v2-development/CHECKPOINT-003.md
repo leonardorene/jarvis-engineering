@@ -1,0 +1,5 @@
+# Checkpoint 003 — native capacity hold prototype
+
+WP02/J02b foundation: complete percentage-point budgets are separate for weekly and five-hour windows, including work, latency and closing; actual sampled_at required. Native identity, no paid spending evidence, existing provider protections and exact ceilings remain binding. The opt-in planned weekly check handles 90–95% without changing legacy select/admission behavior. A logical hold uses the v2 journal's compare-and-append; the full plan remains reserved, duplicate IDs cannot create additional holds and stale competing writers defer. Reset does not silently release old holds.
+
+This is not J02b operational acceptance. Holds cannot be released yet: reconciliation, native source/account attestation (J01 R4), EC01 claim coupling, consumption/in-flight accounting and integration with every actual dispatch are open. The result explicitly never authorizes execution. All provider samples in new tests are synthetic. No production, native providers, Mac or installed runtime touched. CI and independent review pending at commit time.

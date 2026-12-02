@@ -301,7 +301,7 @@ def sample_problems(obs, now):
     return why
 
 
-def quota_view(rec, now):
+def quota_view(rec, now, weekly_plan=None):
     """Quota-shaped view used by every gate. Legacy records return their own `quota` object untouched. A record with a native budget is
     fail-closed by construction: it is usable only when no reason is found and every required window was evaluated and affirmed.
     Reasons: structure, unknown or unverified unit, observation older than the policy age, renewed window, remaining budget inside the
@@ -337,7 +337,7 @@ def quota_view(rec, now):
             if w['kind'] == 'weekly' and w['unit'] == 'percent_of_window' and w['used_percent'] >= POLICY['weekly_suspend_percent']:
                 why.append(f"weekly: {RESERVE_REASON}")
             elif w['kind'] == 'weekly' and w['unit'] == 'percent_of_window':
-                decision = weekly_budget_decision(w['used_percent'])
+                decision = weekly_budget_decision(w['used_percent'], **(weekly_plan or {}))
                 if decision['decision'] != 'admit': why.append(f"weekly: {decision['reason']}")
         if evaluated != len(POLICY['native_windows'][provider_identity(rec['provider'])]) and not why: why.append('required windows were not all evaluated')
         if exhausted: view['state'] = 'exhausted'
@@ -398,7 +398,7 @@ def effective_origin(status, now):
     if status['origin'] == 'operator_observed': return 'operator_observed' if live else 'unknown'
 
 
-def _usable(rec, origins, now):
+def _usable(rec, origins, now, weekly_plan=None):
     """Reasons a provider fails the gates when only the given origins may be trusted. Every protection of the legacy percent quota keeps
     applying to every provider that does not use a credit or request budget; a native budget only ADDS requirements (never replaces them)."""
     why = ['record invalid: ' + e for e in check_record(rec)[:3]]
@@ -410,7 +410,7 @@ def _usable(rec, origins, now):
     if ident in POLICY['native_budget_required'] and not native:
         why.append('native budget required: the legacy percent quota does not enable this provider')
     legacy = not native or POLICY['native_units'].get(ident) == 'percent_of_window'
-    q = quota_view(rec, now)
+    q = quota_view(rec, now, weekly_plan=weekly_plan)
     checks = [('availability', rec['availability'])]
     if legacy: checks.append(('quota', rec['quota']))
     if native: checks.append(('budget', q))
