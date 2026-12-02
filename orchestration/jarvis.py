@@ -31,7 +31,7 @@ EVENT_VERSION = '1.0'
 SUPPORTED_CONTRACTS = {'1.0'}
 EVENT_TYPES = ('mission.created', 'stage.completed', 'routing.decided', 'checkpoint.recorded', 'agent.state', 'mission.completed', 'mission.blocked')
 STAGES = ('discovery', 'context', 'readiness', 'planning', 'routing', 'delegation', 'checkpoint', 'recovery', 'validation', 'evidence', 'learning', 'recommendation')
-PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'continuity_journal.py', 'continuity_authority.py', 'discovery_gate.py', 'resource_policy.py', 'quality_gate.py', 'operations_intel.py', 'factory_plan.py', 'delegation_policy.py', 'evidence_handoff.py', 'paired_evaluation.py', 'strategy_experiments.py', 'skill_selection.py', 'role_router.py', 'offline_demo.py', 'budget_capacity.py', 'recovery_policy.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
+PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'continuity_journal.py', 'continuity_authority.py', 'discovery_gate.py', 'resource_policy.py', 'quality_gate.py', 'operations_intel.py', 'factory_plan.py', 'delegation_policy.py', 'evidence_handoff.py', 'paired_evaluation.py', 'strategy_experiments.py', 'skill_selection.py', 'role_router.py', 'traycer_adapter.py', 'offline_demo.py', 'budget_capacity.py', 'recovery_policy.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
 
 
 def _now(): return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
@@ -279,6 +279,7 @@ def main(argv=None):
     q = sub.add_parser('strategy-experiment', help='Freeze or adjudicate a bounded H2/B2 experiment; no dispatch'); q.add_argument('design'); q.add_argument('--observations'); q.add_argument('--evidence-root')
     q = sub.add_parser('select-skills', help='Bounded version-pinned skill index; no context injection'); q.add_argument('task'); q.add_argument('registry'); q.add_argument('experiments'); q.add_argument('evidence_root')
     q = sub.add_parser('route-role', help='Read-only role/harness/model candidate selection'); q.add_argument('request'); q.add_argument('registry'); q.add_argument('catalog'); q.add_argument('journal_dir')
+    q = sub.add_parser('normalize-traycer', help='Normalize captured observations in shadow mode; no live registry writes'); q.add_argument('capture'); q.add_argument('model_map'); q.add_argument('evidence_root')
     sub.add_parser('doctor'); sub.add_parser('compat'); sub.add_parser('smoke'); sub.add_parser('routing-history')
     e = sub.add_parser('emit'); e.add_argument('type'); e.add_argument('mission'); e.add_argument('--data', default='{}')
     m = sub.add_parser('mission'); m.add_argument('mission')
@@ -317,6 +318,12 @@ def main(argv=None):
         except (ValueError, OSError, TypeError, KeyError, AttributeError):
             out = {'decision': 'defer', 'reason': 'unreadable_role_routing_input', 'candidate': None, 'authorizes_execution': False}
         if out['decision'] == 'defer': print(json.dumps(out, indent=2)); return 1
+    elif a.cmd == 'normalize-traycer':
+        try:
+            out = __import__('traycer_adapter').normalize(json.loads(Path(a.capture).read_text()), json.loads(Path(a.model_map).read_text()), a.evidence_root)
+        except (ValueError, OSError, TypeError, KeyError, AttributeError):
+            out = {'status': 'BLOCKED', 'authorizes_execution': False, 'reason': 'unreadable_capture'}
+        if out['status'] == 'BLOCKED': print(json.dumps(out, indent=2)); return 1
     elif a.cmd == 'doctor': out = doctor(Path(a.home) if a.home else None)
     elif a.cmd == 'compat': out = compat()
     elif a.cmd == 'smoke': out = smoke()
