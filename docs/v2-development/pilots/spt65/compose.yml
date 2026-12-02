@@ -1,0 +1,96 @@
+# Operator-only; do not run until resource and containment gates pass.
+name: ${PILOT_PROJECT:?required}
+services:
+  postgres:
+    image: ${PILOT_POSTGRES_IMAGE:?pinned digest required}
+    pull_policy: never
+    restart: "no"
+    environment:
+      POSTGRES_DB: ${PILOT_DB_NAME:?required}
+      POSTGRES_USER: ${PILOT_DB_USER:?required}
+      POSTGRES_PASSWORD: ${PILOT_DB_PASSWORD:?required}
+    labels:
+      jarvis.pilot: ${PILOT_PROJECT:?required}
+      jarvis.generation: "1"
+    networks: [isolated]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    mem_limit: 1g
+    pids_limit: 128
+  runner:
+    image: ${PILOT_NODE_IMAGE:?pinned digest required}
+    pull_policy: never
+    restart: "no"
+    profiles: [runner]
+    user: "1000:1000"
+    working_dir: /workspace
+    entrypoint: ["node"]
+    command: ["--version"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=128m
+    environment:
+      HOME: /tmp
+      NODE_ENV: test
+      TZ: UTC
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      DB_NAME: ${PILOT_DB_NAME:?required}
+      E2E_DB_NAME: ${PILOT_DB_NAME:?required}
+      DB_USER: ${PILOT_DB_USER:?required}
+      DB_PASSWORD: ${PILOT_DB_PASSWORD:?required}
+      DB_SSL: "false"
+      JWT_SECRET: ${PILOT_JWT_SECRET:?required}
+      JWT_ACCESS_SECRET: ${PILOT_JWT_ACCESS_SECRET:?required}
+      JWT_REFRESH_SECRET: ${PILOT_JWT_REFRESH_SECRET:?required}
+      PAYMENT_SERVICE_URL: http://127.0.0.1:9
+      PAYMENT_SERVICE_TOKEN: ${PILOT_PAYMENT_TOKEN:?required}
+      PAYMENT_WEBHOOK_TOKEN: ${PILOT_WEBHOOK_TOKEN:?required}
+      FRONTEND_URL: http://127.0.0.1:9
+      CORS_ORIGIN: http://127.0.0.1:9
+      CORE_API_ONLY: "true"
+      ENABLE_RENEWAL_CRON: "false"
+      TRUST_PROXY: "false"
+      SMTP_HOST: ""
+      SMTP_USER: ""
+      SMTP_PASSWORD: ""
+    labels:
+      jarvis.pilot: ${PILOT_PROJECT:?required}
+      jarvis.generation: "1"
+    networks: [isolated]
+    volumes:
+      - type: bind
+        source: ${PILOT_SOURCE:?canonical sanitized source required}
+        target: /workspace
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: volume
+        source: dependencies
+        target: /workspace/node_modules
+        read_only: true
+        volume:
+          nocopy: true
+    mem_limit: 1g
+    pids_limit: 128
+networks:
+  isolated:
+    internal: true
+    labels:
+      jarvis.pilot: ${PILOT_PROJECT:?required}
+      jarvis.generation: "1"
+volumes:
+  pgdata:
+    labels:
+      jarvis.pilot: ${PILOT_PROJECT:?required}
+      jarvis.generation: "1"
+  dependencies:
+    external: true
+    name: ${PILOT_DEPS_VOLUME:?required}
