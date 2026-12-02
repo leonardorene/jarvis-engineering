@@ -131,3 +131,36 @@ class CanarySupervisorTests(unittest.TestCase):
         self.assertEqual(result["launch_attempts"],1)
         # Scheduler timing need not produce the injected error here;
         # the zombie-only unit regression above forces that branch.
+
+    def test_cli_separates_child_streams_from_supervisor_json(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            out,err=root/"child.out",root/"child.err"
+            result=subprocess.run([sys.executable,str(SCRIPT),"--timeout","5",
+                                   "--child-stdout",str(out),"--child-stderr",str(err),
+                                   "--",sys.executable,"-c",
+                                   "import sys; print('child output'); print('child error',file=sys.stderr)"],
+                                  capture_output=True,text=True,timeout=15)
+            self.assertEqual(result.returncode,0,result.stderr)
+            self.assertEqual(json.loads(result.stdout)["status"],"COMPLETED")
+            self.assertEqual(out.read_text().strip(),"child output")
+            self.assertEqual(err.read_text().strip(),"child error")
+            self.assertEqual(out.stat().st_mode&0o777,0o600)
+            self.assertEqual(err.stat().st_mode&0o777,0o600)
+
+    def test_existing_child_output_blocks_without_launch(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp).resolve()
+            out,err,marker=root/"out",root/"err",root/"executed"
+            err.write_text("preserve")
+            result=subprocess.run([sys.executable,str(SCRIPT),"--timeout","5",
+                                   "--child-stdout",str(out),"--child-stderr",str(err),
+                                   "--",sys.executable,"-c",
+                                   "import pathlib,sys; pathlib.Path(sys.argv[1]).touch()",str(marker)],
+                                  capture_output=True,text=True,timeout=15)
+            self.assertEqual(result.returncode,1)
+            self.assertEqual(json.loads(result.stdout)["status"],"BLOCKED")
+            self.assertEqual(err.read_text(),"preserve")
+            self.assertFalse(marker.exists())

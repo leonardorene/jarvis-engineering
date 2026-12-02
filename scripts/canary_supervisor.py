@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 import select
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -70,7 +71,7 @@ def _signal_group(pgid, sig):
             return False
 
 
-def supervise(argv, *, timeout=60.0, grace=3.0):
+def supervise(argv, *, timeout=60.0, grace=3.0, stdout=None, stderr=None):
     """Exactly one command. Return a conservative result, not a launch permit."""
     if (not isinstance(argv, (list, tuple)) or not argv
             or not all(isinstance(x, str) and "\x00" not in x for x in argv)
@@ -92,7 +93,7 @@ def supervise(argv, *, timeout=60.0, grace=3.0):
             [sys.executable, "-I", str(Path(__file__).resolve()), "_worker",
              str(writefd), *argv],
             pass_fds=(writefd,), start_new_session=True, shell=False,
-            stdin=subprocess.DEVNULL)
+            stdin=subprocess.DEVNULL, stdout=stdout, stderr=stderr)
         os.close(writefd)
         writefd = None
         ready, _, _ = select.select([readfd], [], [], timeout)
@@ -149,23 +150,52 @@ def supervise(argv, *, timeout=60.0, grace=3.0):
     return out
 
 
+def open_private_output(path):
+    """Only new files in a canonical private owned parent; never overwrite."""
+    p = Path(path)
+    if not p.is_absolute() or p.parent.resolve() != p.parent:
+        raise ValueError("canonical_output_path_required")
+    st = p.parent.stat()
+    if st.st_uid != os.geteuid() or not stat.S_ISDIR(st.st_mode) or st.st_mode & 0o077:
+        raise ValueError("private_output_parent_required")
+    fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    return os.fdopen(fd, "wb")
+
+
 def main():
     if len(sys.argv) >= 4 and sys.argv[1] == "_worker":
         _worker(int(sys.argv[2]), sys.argv[3:])
         return 1
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=float, default=60)
+    parser.add_argument("--child-stdout")
+    parser.add_argument("--child-stderr")
     parser.add_argument("command", nargs=argparse.REMAINDER)
     args = parser.parse_args()
     command = args.command
     if not command or command[0] != "--":
         parser.error("explicit -- followed by command required")
-    try:
-        out = supervise(command[1:], timeout=args.timeout)
-    except ValueError:
-        parser.error("invalid supervisor request")
-    # Only the summary is JSON; the child may write to its inherited stdout
-    # and stderr. Keep both streams local and private for native use.
+    if bool(args.child_stdout) != bool(args.child_stderr):
+        parser.error("both child output paths required when redirecting")
+    if args.child_stdout:
+        # Refuse preexisting output rather than replacing earlier evidence.
+        # If the second open fails, preserve the first empty file; no launch.
+        try:
+            with open_private_output(args.child_stdout) as child_out:
+                with open_private_output(args.child_stderr) as child_err:
+                    out = supervise(command[1:], timeout=args.timeout,
+                                    stdout=child_out, stderr=child_err)
+        except (OSError, ValueError):
+            print(json.dumps({"status":"BLOCKED","reason":"output_preparation_or_supervision_failed",
+                              "authorizes_execution":False}))
+            return 1
+    else:
+        try:
+            out = supervise(command[1:], timeout=args.timeout)
+        except ValueError:
+            parser.error("invalid supervisor request")
+    # With both paths, stdout contains only the supervisor summary. Child
+    # streams may contain private data; local private storage is not redaction.
     print(json.dumps(out, sort_keys=True))
     return 0 if out["status"] == "COMPLETED" else 124 if out["timed_out"] else 1
 
