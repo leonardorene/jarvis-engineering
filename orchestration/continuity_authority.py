@@ -26,7 +26,7 @@ IDENTITY = {"repository", "host", "checkout_id", "worktree", "owner",
             "generation", "revision", "scope", "provider", "account_id"}
 PREFIX = "ec:"
 MAX_ARTIFACT = 1_048_576
-OPS = {"publish", "reserve", "retry", "consume", "pause", "resume", "continue", "finish", "stop", "uncertain", "invalidate"}
+OPS = {"publish", "reserve", "retry", "consume", "pause", "resume", "continue", "finish", "stop", "uncertain", "reconcile", "invalidate"}
 CLAIM_KINDS = {"ec:reserve", "ec:retry"}
 
 
@@ -190,6 +190,7 @@ def project(events, plan):
             if activity["state"] != "reserved" or p["claim_id"] != activity["claim"]["claim_id"]:
                 raise ValueError("invalid start history")
             activity["state"] = "running"
+            activity["last_start"] = event["digest"]
         elif op == "pause":
             if activity["state"] != "running" or p["claim_id"] != activity["claim"]["claim_id"]:
                 raise ValueError("invalid pause history")
@@ -202,15 +203,36 @@ def project(events, plan):
                 raise ValueError("invalid continuation history")
             activity["continuations"].append(p["boundary_digest"])
             activity["state"] = "running"
-        elif op in ("finish", "uncertain"):
-            if activity["state"] != "running" or p["claim_id"] != activity["claim"]["claim_id"]:
+            activity["last_start"] = event["digest"]
+        elif op in ("finish", "uncertain", "reconcile"):
+            if activity["claim"] is None or p["claim_id"] != activity["claim"]["claim_id"]:
+                raise ValueError("invalid result claim history")
+            if op == "reconcile":
+                unresolved = activity["state"] == "uncertain" or (
+                    activity["state"] == "failed" and activity["last_failure"].get("effect") == "uncertain")
+                if (not unresolved or p["start_digest"] != activity["last_start"]
+                        or p["boundary_digest"] != activity["last_failure_digest"]):
+                    raise ValueError("invalid reconciliation history")
+                if p["verdict"] == "no_effect":
+                    if (activity["state"] != "uncertain" or state["stopped"]
+                            or activity.get("uncertain_recovery_claim") == p["claim_id"]
+                            or activity["last_failure"].get("failure_kind") in recovery_policy.SECURITY):
+                        raise ValueError("invalid uncertain continuation history")
+                    activity["uncertain_recovery_claim"] = p["claim_id"]
+                    activity["state"] = "paused"
+                    activity["last_pause"] = {**p, "event_digest": event["digest"]}
+                    continue
+                if p["verdict"] not in ("passed", "failed"):
+                    raise ValueError("invalid reconciled verdict")
+            elif activity["state"] != "running":
                 raise ValueError("invalid result history")
             activity["state"] = p["verdict"]
-            if op == "finish":
+            if op in ("finish", "reconcile"):
                 activity["result_manifest"] = p.get("accepted_manifest", p["manifest"])
             if p["verdict"] != "passed":
                 state["failures"].append(p)
                 activity["last_failure"] = p
+                activity["last_failure_digest"] = event["digest"]
                 if (activity["claim"]["attempt"] >= 2 or p["verdict"] == "uncertain"
                         or p.get("failure_kind") in recovery_policy.SECURITY):
                     activity["circuit_open"] = True
@@ -323,10 +345,42 @@ class OfflineAuthority:
                     verify_manifest(self.root, manifest)
                     return record("paused", "same_attempt_checkpoint_published",
                                   {"request_digest": digest(stable)})
-                if operation in ("finish", "uncertain"):
+                if operation in ("finish", "uncertain", "reconcile"):
                     if old:
                         return answer("defer", "result_already_recorded")
-                    if (entry["state"] != "running" or claim_id != entry["claim"]["claim_id"]):
+                    if entry["claim"] is None or claim_id != entry["claim"]["claim_id"]:
+                        return answer("reject", "result_not_bound_to_claim")
+                    if operation == "reconcile":
+                        unresolved = entry["state"] == "uncertain" or (
+                            entry["state"] == "failed" and entry["last_failure"].get("effect") == "uncertain")
+                        if not unresolved or boundary_digest != entry["last_failure_digest"]:
+                            return answer("reject", "reconciliation_not_bound_to_uncertainty")
+                        effect = observation.get("reconciled_effect")
+                        if (observation.get("quiescent") is not True
+                                or observation.get("reconciliation_verified") is not True
+                                or observation.get("authorization_verified") is not True
+                                or observation.get("reconciled_start") != entry["last_start"]
+                                or observation.get("reconciled_failure") != entry["last_failure_digest"]
+                                or observation.get("result_verified") is not True):
+                            return answer("defer", "external_effect_not_reconciled")
+                        verify_manifest(self.root, manifest)
+                        previous = entry["last_failure"].get("manifest") or {}
+                        if not set(manifest.values()).isdisjoint(previous.values()):
+                            return answer("defer", "new_reconciliation_evidence_required")
+                        security = entry["last_failure"].get("failure_kind") in recovery_policy.SECURITY
+                        if verdict == "no_effect":
+                            if (effect != "none_proven" or state["stopped"] or security
+                                    or entry["state"] != "uncertain"
+                                    or entry.get("uncertain_recovery_claim") == claim_id
+                                    or activity in state["invalidated"]):
+                                return answer("defer", "same_attempt_continuation_not_safe")
+                            return record("paused", "uncertain_effect_proven_absent",
+                                          {"request_digest": digest(stable), "start_digest": entry["last_start"],
+                                           "effect": "none_proven"})
+                        if (verdict not in ("passed", "failed") or effect not in ("observed", "none_proven")
+                                or (verdict == "passed" and (effect != "observed" or security))):
+                            return answer("defer", "verified_terminal_effect_required")
+                    elif entry["state"] != "running":
                         return answer("reject", "result_not_bound_to_running_claim")
                     if operation == "uncertain":
                         if verdict != "uncertain":
@@ -338,6 +392,13 @@ class OfflineAuthority:
                             return answer("defer", "process_not_quiescent")
                         verify_manifest(self.root, manifest)
                     details = {"request_digest": digest(stable)}
+                    if operation == "uncertain":
+                        kind = observation.get("failure_kind")
+                        details["failure_kind"] = kind if isinstance(kind, str) and kind in recovery_policy.SECURITY else "effect_uncertain"
+                        details["effect"] = "uncertain"
+                    if operation == "reconcile":
+                        details["start_digest"] = entry["last_start"]
+                        details["reconciled_effect"] = observation["reconciled_effect"]
                     if verdict == "passed":
                         quality = observation.get("quality_evidence")
                         quality_result = quality_gate.assess(
@@ -366,6 +427,9 @@ class OfflineAuthority:
                         details["effect"] = observation.get("effect") if observation.get("effect") in ("not_started", "none_proven") else "uncertain"
                         if details["failure_kind"] in recovery_policy.SECURITY:
                             details["effect"] = "uncertain"
+                        if operation == "reconcile":
+                            details["failure_kind"] = entry["last_failure"].get("failure_kind", "effect_uncertain")
+                            details["effect"] = observation["reconciled_effect"]
                     return record("recorded", "result_preserved", details)
                 if operation == "invalidate":
                     if old or entry["state"] != "passed":
@@ -405,9 +469,11 @@ class OfflineAuthority:
                 # claim per provider/account and reject overlapping worktrees.
                 released = {e["payload"].get("reservation_event") for e in events if e["kind"] == budget_capacity.RELEASE}
                 terminal = {e["payload"].get("claim_id") for e in events
-                            if e["kind"] == PREFIX + "finish"
+                            if e["kind"] in (PREFIX + "finish", PREFIX + "reconcile")
                             and (e["payload"].get("verdict") == "passed"
-                                 or e["payload"].get("effect") in ("not_started", "none_proven"))}
+                                 or (e["payload"].get("verdict") == "failed"
+                                     and (e["payload"].get("effect") in ("not_started", "none_proven")
+                                          or e["kind"] == PREFIX + "reconcile")))}
                 terminal |= {e["payload"]["claim_id"] for e in events if e["kind"] in CLAIM_KINDS
                              and "budget:reserve:" + e["payload"]["reservation_id"] in released}
                 for event in events:

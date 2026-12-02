@@ -319,6 +319,80 @@ class AuthorityTests(unittest.TestCase):
         self.assertEqual(self.call("stop", "stop")["decision"], "stopped")
         self.assertEqual(self.call("continue", "stopped", **args)["decision"], "defer")
 
+    def uncertain_claim(self):
+        claim = self.claim()
+        started = self.consume(claim)
+        lost = self.call("uncertain", "lost", activity="a", claim_id=claim, verdict="uncertain")
+        self.assertEqual(lost["decision"], "recorded")
+        self.flags.update(reconciliation_verified=True, reconciled_start=started["event_digest"],
+                          reconciled_failure=lost["event_digest"], reconciled_effect="none_proven")
+        return claim, lost["event_digest"]
+
+    def test_uncertainty_requires_bound_evidence_and_keeps_same_budget(self):
+        claim, failure = self.uncertain_claim()
+        proof = self.artifact("reconciled.json", "verified absence of effect")
+        args = dict(activity="a", claim_id=claim, manifest=proof, verdict="no_effect")
+        self.assertEqual(self.call("reconcile", "wrong", boundary_digest="e"*64, **args)["decision"], "reject")
+        self.flags["reconciliation_verified"] = False
+        self.assertEqual(self.call("reconcile", "unverified", boundary_digest=failure, **args)["decision"], "defer")
+        self.flags["reconciliation_verified"] = True
+        result = self.call("reconcile", "recover", boundary_digest=failure, **args)
+        self.assertEqual(result["decision"], "paused", result)
+        def must_not_observe(*args):
+            self.fail("paused claim must retain original capacity")
+        self.assertEqual(reconcile(self.journal, "r1", "release", must_not_observe, lambda: NOW)["reason"],
+                         "claim_not_terminal")
+        state = project(self.journal.read(), self.plan)
+        self.assertEqual(len(state["failures"]), 1)
+        resumed = self.call("continue", "continue-recovered", activity="a", claim_id=claim,
+                            reservation_id="r1", boundary_digest=result["event_digest"])
+        self.assertEqual(resumed["decision"], "start_recorded", resumed)
+        second = self.call("uncertain", "lost-again", activity="a", claim_id=claim, verdict="uncertain")
+        self.flags.update(reconciled_start=resumed["event_digest"], reconciled_failure=second["event_digest"])
+        self.assertEqual(self.call("reconcile", "recover-again", boundary_digest=second["event_digest"],
+                                   **args)["decision"], "defer")
+        self.assertEqual(len(project(self.journal.read(), self.plan)["activities"]["a"]["attempts"]), 1)
+
+    def test_observed_effect_never_repeats_and_requires_quality(self):
+        claim, failure = self.uncertain_claim()
+        self.flags["reconciled_effect"] = "observed"
+        args = dict(activity="a", claim_id=claim, manifest=self.artifact("effect.json", "observed result"),
+                    boundary_digest=failure)
+        self.assertEqual(self.call("reconcile", "unsafe", verdict="no_effect", **args)["decision"], "defer")
+        self.quality_pass = False
+        self.assertEqual(self.call("reconcile", "bad-quality", verdict="passed", **args)["decision"], "defer")
+        self.quality_pass = True
+        self.assertEqual(self.call("reconcile", "accepted", verdict="passed", **args)["decision"], "recorded")
+        self.assertEqual(self.consume(claim, "repeat")["decision"], "defer")
+        self.release_first()
+        state = project(self.journal.read(), self.plan)
+        self.assertEqual(state["activities"]["a"]["state"], "passed")
+        self.assertEqual(len(state["failures"]), 1)
+
+    def test_security_or_stop_prevents_uncertain_continuation(self):
+        self.flags["failure_kind"] = "guard_bypass"
+        claim, failure = self.uncertain_claim()
+        self.assertTrue(project(self.journal.read(), self.plan)["stopped"])
+        self.assertEqual(self.call("reconcile", "unsafe", activity="a", claim_id=claim,
+                                   manifest=self.proof, boundary_digest=failure,
+                                   verdict="no_effect")["decision"], "defer")
+
+    def test_failed_uncertain_effect_needs_explicit_terminal_reconciliation(self):
+        self.flags["effect"] = "uncertain"
+        claim = self.finish_failed()
+        state = project(self.journal.read(), self.plan)["activities"]["a"]
+        def must_not_observe(*args):
+            self.fail("unreconciled failure must retain hold")
+        self.assertEqual(reconcile(self.journal, "r1", "release", must_not_observe, lambda: NOW)["reason"],
+                         "claim_not_terminal")
+        self.flags.update(reconciliation_verified=True, reconciled_start=state["last_start"],
+                          reconciled_failure=state["last_failure_digest"], reconciled_effect="observed")
+        result = self.call("reconcile", "terminal", activity="a", claim_id=claim,
+                           boundary_digest=state["last_failure_digest"], verdict="failed",
+                           manifest=self.artifact("terminal.json", "reconciled terminal effect"))
+        self.assertEqual(result["decision"], "recorded")
+        self.release_first()
+
     def test_plan_change_and_cycle_rejected(self):
         changed = copy.deepcopy(self.plan)
         changed["activities"][0]["depends_on"] = ["b"]

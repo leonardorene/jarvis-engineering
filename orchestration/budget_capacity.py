@@ -230,9 +230,12 @@ def reconcile(journal, reservation_id, request_id, observe, clock=None):
             return defer("ambiguous_reservation_binding")
         if claims:
             claim = claims[0]["payload"]["claim_id"]
-            results = [e["payload"] for e in events if e["kind"] == "ec:finish"
-                       and e["payload"].get("claim_id") == claim]
-            if len(results) != 1 or results[0]["verdict"] not in ("passed", "failed"):
+            transitions = [e for e in events if e["kind"] in ("ec:consume", "ec:continue",
+                           "ec:pause", "ec:finish", "ec:uncertain", "ec:reconcile")
+                           and e["payload"].get("claim_id") == claim]
+            if (not transitions or transitions[-1]["kind"] not in ("ec:finish", "ec:reconcile")
+                    or transitions[-1]["payload"]["verdict"] not in ("passed", "failed")
+                    or transitions[-1]["payload"].get("effect") == "uncertain"):
                 return defer("claim_not_terminal")
         fact = observe(rid, hold)
         if (not isinstance(fact, dict) or fact.get("source") != "trusted_offline_fixture"
