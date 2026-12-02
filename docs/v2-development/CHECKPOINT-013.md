@@ -1,0 +1,2 @@
+# Final offline integration hardening for this iteration
+The compiler now preserves the union of profile, mission and spec gates; exact normalized mission scope is required by the authority. Case variants of worktrees conservatively conflict. The installed payload runs the v2 demo in the smoke path, including upgrades and rollback; legacy installation semantics remain unchanged. The native path is not enabled. CI pending.

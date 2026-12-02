@@ -223,6 +223,7 @@ def smoke():
         step('knowledge retrieval', lambda: knowledge.retrieve([{'id': 'a', 'kind': 'fact', 'text': 'quota reserve', 'status': 'active'}], 'quota') != [])
         step('intel+health on fixtures', lambda: proactive.health_report(pipeline.analyze(*_fixture_inputs()))['read_only'])
         step('e2e harness', lambda: __import__('e2e').run()['ok'])
+        step('v2 offline integrated demo', lambda: __import__('offline_demo').run()['ok'])
         step('install/upgrade/rollback', lambda: _smoke_install(Path(d) / 'target'))
         return {'ok': all(s['ok'] for s in steps), 'steps': steps}
 
@@ -240,10 +241,20 @@ def _installed_e2e(target):
     return subprocess.run([sys.executable, '-c', code], cwd=d, capture_output=True, env={'PATH': os.environ.get('PATH', '')}).returncode == 0
 
 
+def _installed_v2_demo(target):
+    d = Path(target) / 'versions' / _read_state(target)['current']
+    script = d / 'offline_demo.py'
+    run = subprocess.run([sys.executable, str(script)], cwd=d, capture_output=True, text=True,
+                         timeout=90, env={'PATH': os.environ.get('PATH', '')})
+    if run.returncode != 0: return False
+    result = json.loads(run.stdout)
+    return result.get('ok') is True and result.get('native_status') == 'NOT_RUN'
+
+
 def _smoke_install(target):
-    install(target, '0.0.1'); ok = _installed_e2e(target)
-    install(target, '0.0.2'); ok = ok and verify_install(target)['ok'] and _installed_e2e(target)
-    return ok and rollback(target)['current'] == '0.0.1' and verify_install(target)['ok'] and _installed_e2e(target)
+    install(target, '0.0.1'); ok = _installed_e2e(target) and _installed_v2_demo(target)
+    install(target, '0.0.2'); ok = ok and verify_install(target)['ok'] and _installed_e2e(target) and _installed_v2_demo(target)
+    return ok and rollback(target)['current'] == '0.0.1' and verify_install(target)['ok'] and _installed_e2e(target) and _installed_v2_demo(target)
 
 
 def route(recs, complexity=None, mission=None, context=None):

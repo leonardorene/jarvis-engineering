@@ -63,10 +63,14 @@ def identity_ok(value):
 
 def graph(plan):
     """Validate an immutable activity DAG; do not accept caller snapshots."""
-    if not isinstance(plan, dict) or set(plan) != {"mission_id", "mission_digest", "activities", "budget_cap_pp", "resource_requirements", "quality_requirements", "environment"}:
+    if not isinstance(plan, dict) or set(plan) != {"mission_id", "mission_digest", "activities", "budget_cap_pp", "resource_requirements", "quality_requirements", "environment", "mission_scope"}:
         raise ValueError("invalid plan")
     if not ident(plan["mission_id"]) or not (isinstance(plan["mission_digest"], str) and re.fullmatch(r"sha256:[a-f0-9]{64}", plan["mission_digest"])):
         raise ValueError("invalid mission identity")
+    scope = plan["mission_scope"]
+    if (not isinstance(scope, list) or not scope or not all(isinstance(s, str) and s and providers.norm_scope(s) == s and s != ".." and not s.startswith("../") for s in scope)
+            or scope != sorted(set(scope))):
+        raise ValueError("canonical mission scope required")
     caps = plan["budget_cap_pp"]
     if not isinstance(caps, dict) or set(caps) != set(budget_capacity.WINDOWS):
         raise ValueError("complete cumulative mission caps required")
@@ -236,6 +240,8 @@ class OfflineAuthority:
             deps = graph(plan)
             if operation not in OPS or not ident(request_id) or not identity_ok(identity):
                 return _result("reject", "invalid_request")
+            if identity["scope"] != plan["mission_scope"]:
+                return _result("reject", "identity_outside_canonical_mission_scope")
             if operation not in ("publish", "stop") and activity not in deps:
                 return _result("reject", "unknown_activity")
             stable = {"mission_id": plan["mission_id"], "plan_digest": digest(plan),
@@ -391,9 +397,9 @@ class OfflineAuthority:
                     same_checkout = (other["host"], other["repository"], other["checkout_id"]) == (
                         identity["host"], identity["repository"], identity["checkout_id"])
                     shared_path = other["host"] == identity["host"] and (
-                        Path(other["worktree"]) == Path(identity["worktree"])
-                        or Path(other["worktree"]) in Path(identity["worktree"]).parents
-                        or Path(identity["worktree"]) in Path(other["worktree"]).parents)
+                        Path(other["worktree"].casefold()) == Path(identity["worktree"].casefold())
+                        or Path(other["worktree"].casefold()) in Path(identity["worktree"].casefold()).parents
+                        or Path(identity["worktree"].casefold()) in Path(other["worktree"].casefold()).parents)
                     scope_conflict = other["repository"] == identity["repository"] and any(
                         providers.scopes_overlap(x, y) for x in other["scope"] for y in identity["scope"])
                     if same_account or same_checkout or shared_path or scope_conflict:

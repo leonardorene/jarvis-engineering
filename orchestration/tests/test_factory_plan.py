@@ -34,6 +34,17 @@ class FactoryPlanTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.compile()
 
+    def test_profile_cannot_be_downgraded_by_declared_gate_subset(self):
+        self.mission["quality_gates"]["profiles"] = ["high_risk"]
+        self.resource["mission_digest"] = providers.mission_digest(self.mission)
+        with self.assertRaisesRegex(ValueError, "not fully mapped"):
+            self.compile()
+
+    def test_canonical_scope_is_preserved(self):
+        self.mission["scope"] = ["./Fixture/"]
+        self.resource["mission_digest"] = providers.mission_digest(self.mission)
+        self.assertEqual(self.compile()["mission_scope"], ["fixture"])
+
     def test_duplicate_criterion_or_cycle_is_rejected(self):
         self.activities.append({**copy.deepcopy(self.activities[0]), "id": "b"})
         with self.assertRaises(ValueError):

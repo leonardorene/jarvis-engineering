@@ -25,7 +25,7 @@ class AuthorityTests(unittest.TestCase):
                                     {"id": "b", "depends_on": ["a"]},
                                     {"id": "c", "depends_on": []}]}
         self.resource = {"id": "worktree", "kind": "worktree", "target": "fixture:worktree", "owner": "fixture-agent", "generation": 1}
-        self.plan.update(environment="fixture", resource_requirements={"mission_digest": self.plan["mission_digest"], "resources": [self.resource], "dependencies": ["python"], "volumes": [{"id": "disk", "peak_bytes": 7, "floor_bytes": 10}]}, quality_requirements={i: [{"criterion": i, "invariant": "fixture:" + i, "tests": ["test_fixture.A.test_one"], "mutation_required": False}] for i in ("a", "b", "c")})
+        self.plan.update(environment="fixture", mission_scope=["repo/src"], resource_requirements={"mission_digest": self.plan["mission_digest"], "resources": [self.resource], "dependencies": ["python"], "volumes": [{"id": "disk", "peak_bytes": 7, "floor_bytes": 10}]}, quality_requirements={i: [{"criterion": i, "invariant": "fixture:" + i, "tests": ["test_fixture.A.test_one"], "mutation_required": False}] for i in ("a", "b", "c")})
         self.identity = {"repository": "fixture/repo", "host": "fixture-host",
                          "checkout_id": "checkout-1", "worktree": "/fixture/tree",
                          "owner": "fixture-agent", "generation": 1, "revision": "b" * 40,

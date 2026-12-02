@@ -4,9 +4,10 @@ No LLM guesses about required coverage, no dispatch. The controller must
 provide the mapping, resources, independent evidence requirements and caps.
 """
 from copy import deepcopy
+import json
 from continuity_authority import graph, project
-from providers import mission_digest
-from validate import validate
+from providers import mission_digest, norm_scope
+from validate import validate, ROOT
 
 
 def compile_plan(mission, activities, resources, caps, environment):
@@ -16,7 +17,13 @@ def compile_plan(mission, activities, resources, caps, environment):
         raise ValueError("empty acceptance criteria")
     if not isinstance(activities, list) or not activities:
         raise ValueError("explicit activity mapping required")
+    profiles = json.loads((ROOT / "contracts" / "quality-policy.json").read_text())["profiles"]
+    declared = mission["quality_gates"]["profiles"]
+    if not declared or any(profile not in profiles for profile in declared):
+        raise ValueError("unknown or empty quality profile")
     required_gates = set(mission["quality_gates"]["gates"]) | set(mission["quality_gates"]["spec_required_gates"])
+    required_gates |= {gate for profile in declared for gate in profiles[profile]}
+    scope = sorted(set(norm_scope(s) for s in mission["scope"]))
     covered_gates, covered_criteria, dag, quality = set(), set(), [], {}
     for activity in activities:
         if (not isinstance(activity, dict) or set(activity) !=
@@ -48,7 +55,7 @@ def compile_plan(mission, activities, resources, caps, environment):
     if covered_criteria != set(range(len(mission["acceptance_criteria"]))) or covered_gates != required_gates:
         raise ValueError("canonical acceptance or quality gates not fully mapped")
     plan = {"mission_id": mission["mission_id"], "mission_digest": mission_digest(mission),
-            "activities": dag, "budget_cap_pp": deepcopy(caps), "environment": environment,
+            "activities": dag, "budget_cap_pp": deepcopy(caps), "environment": environment, "mission_scope": scope,
             "resource_requirements": deepcopy(resources), "quality_requirements": quality}
     graph(plan)
     return plan

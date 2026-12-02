@@ -182,6 +182,12 @@ class PlatformTests(unittest.TestCase):
             [x.start() for x in ps]; [x.join() for x in ps]
             st = jarvis._read_state(t); self.assertIn(st['current'], ('2', '3')); self.assertIn(st['previous'], ('1', '2', '3')); self.assertNotEqual(st['current'], st['previous'])
 
+    def test_installed_v2_demo_runs_from_payload(self):
+        with tempfile.TemporaryDirectory() as d:
+            target = Path(d)
+            jarvis.install(target, 'v2-fixture')
+            self.assertTrue(jarvis._installed_v2_demo(target))
+
     def test_smoke(self):
         self.assertTrue(jarvis.smoke()['ok'])
 
