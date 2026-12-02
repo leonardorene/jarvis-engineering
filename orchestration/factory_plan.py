@@ -10,7 +10,7 @@ from providers import mission_digest, norm_scope
 from validate import validate, ROOT
 
 
-def compile_plan(mission, activities, resources, caps, environment):
+def compile_plan(mission, activities, resources, caps, environment, *, roles=None):
     if not isinstance(mission, dict) or validate("mission", mission):
         raise ValueError("canonical mission invalid")
     if not mission["acceptance_criteria"]:
@@ -57,6 +57,8 @@ def compile_plan(mission, activities, resources, caps, environment):
     plan = {"mission_id": mission["mission_id"], "mission_digest": mission_digest(mission),
             "activities": dag, "budget_cap_pp": deepcopy(caps), "environment": environment, "mission_scope": scope,
             "resource_requirements": deepcopy(resources), "quality_requirements": quality}
+    if roles is not None:
+        plan["roles"] = deepcopy(roles)
     graph(plan)
     return plan
 

@@ -63,8 +63,14 @@ def identity_ok(value):
 
 def graph(plan):
     """Validate an immutable activity DAG; do not accept caller snapshots."""
-    if not isinstance(plan, dict) or set(plan) != {"mission_id", "mission_digest", "activities", "budget_cap_pp", "resource_requirements", "quality_requirements", "environment", "mission_scope"}:
+    required = {"mission_id", "mission_digest", "activities", "budget_cap_pp", "resource_requirements", "quality_requirements", "environment", "mission_scope"}
+    if not isinstance(plan, dict) or set(plan) not in (required, required | {"roles"}):
         raise ValueError("invalid plan")
+    if "roles" in plan:
+        roles = plan["roles"]
+        if (not isinstance(roles, dict) or set(roles) != {"root", "executor", "reviewer"}
+                or not all(ident(v) for v in roles.values()) or len(set(roles.values())) != 3):
+            raise ValueError("distinct pinned root, executor and reviewer required")
     if not ident(plan["mission_id"]) or not (isinstance(plan["mission_digest"], str) and re.fullmatch(r"sha256:[a-f0-9]{64}", plan["mission_digest"])):
         raise ValueError("invalid mission identity")
     scope = plan["mission_scope"]
@@ -274,6 +280,9 @@ class OfflineAuthority:
             deps = graph(plan)
             if operation not in OPS or not ident(request_id) or not identity_ok(identity):
                 return _result("reject", "invalid_request")
+            roles = plan.get("roles")
+            if roles is not None and identity["owner"] != roles["executor"]:
+                return _result("reject", "executor_not_assigned")
             if identity["scope"] != plan["mission_scope"]:
                 return _result("reject", "identity_outside_canonical_mission_scope")
             if operation not in ("publish", "stop") and activity not in deps:
@@ -308,6 +317,8 @@ class OfflineAuthority:
                         or observation.get("request_digest") != digest(stable)
                         or observation.get("checkpoint_digest") != digest(state["checkpoint"])):
                     return answer("defer", "verified_identity_unavailable")
+                if roles is not None and observation.get("controller_id") != roles["root"]:
+                    return answer("defer", "root_identity_unverified")
                 now = self.clock()
                 checked = providers._aware(observation.get("checked_at"))
                 until = providers._aware(observation.get("valid_until"))
@@ -419,6 +430,26 @@ class OfflineAuthority:
                                     return answer("reject", "conflicting_accepted_artifact")
                                 accepted[path] = expected
                         verify_manifest(self.root, accepted)
+                        if roles is not None:
+                            from evidence_handoff import prepare_bound
+                            review = quality["review"]
+                            handoff = observation.get("review_handoff")
+                            # Reviewer sees the executor proof index, not its own verdict.
+                            expected_artifacts = dict(manifest)
+                            for proof in [quality["run_manifest"]] + proof_manifests[2:]:
+                                expected_artifacts.update(proof)
+                            prepared = prepare_bound(
+                                handoff, self.root, plan=plan, claim_id=claim_id,
+                                revision=identity["revision"], activity=activity,
+                                expected_artifacts=expected_artifacts)
+                            if (prepared["status"] != "INDEX_READY"
+                                    or review.get("reviewer") != roles["reviewer"]
+                                    or review.get("claim_id") != claim_id
+                                    or review.get("plan_digest") != digest(plan)
+                                    or review.get("handoff_digest") != prepared.get("digest")
+                                    or not set(review["manifest"].values()).isdisjoint(expected_artifacts.values())):
+                                return answer("defer", "assigned_independent_review_not_bound")
+                            details["review_handoff"] = prepared["handoff"]
                         details["accepted_manifest"] = accepted
                         details["quality_evidence"] = quality
                     if verdict == "failed":

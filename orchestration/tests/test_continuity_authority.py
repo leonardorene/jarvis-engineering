@@ -84,6 +84,61 @@ class AuthorityTests(unittest.TestCase):
     def consume(self, claim, key="start"):
         return self.call("consume", key, activity="a", reservation_id="r1", claim_id=claim)
 
+    def enable_role_contract(self):
+        self.plan["roles"]={"root":"fixture-root","executor":"fixture-agent","reviewer":"fixture-reviewer"}
+        directory=self.root/"role-journal";directory.mkdir()
+        self.journal=ContinuityJournal(directory);self.journal.initialize()
+        self.authority=OfflineAuthority(self.journal,self.root,self.observe,lambda:NOW)
+        self.role_changes={}
+        def observe(operation, identity, activity, request, checkpoint):
+            fact=self.observe(operation,identity,activity,request,checkpoint)
+            fact["controller_id"]="fixture-root"
+            if operation=="finish":
+                handoff={"mission_id":self.plan["mission_id"],"plan_digest":digest(self.plan),
+                         "claim_id":request["claim_id"],"revision":identity["revision"],
+                         "sender":"fixture-agent","recipient":"fixture-reviewer","status":"passed",
+                         "criteria":{activity:"PASS"},"artifacts":{**self.proof,**self.run_proof},
+                         "blockers":[],"next_activity":"review"}
+                handoff.update(self.role_changes.get("handoff",{}))
+                fact["review_handoff"]=handoff
+                review=fact["quality_evidence"]["review"]
+                review.update(claim_id=request["claim_id"],plan_digest=digest(self.plan),
+                              handoff_digest=digest(handoff))
+                review.update(self.role_changes.get("review",{}))
+            fact.update(self.role_changes.get("fact",{}))
+            return fact
+        self.authority.observe=observe
+        self.assertEqual(self.call("publish","publish",manifest=self.checkpoint)["decision"],"published")
+        self.assertEqual(reserve(self.journal,"r1",self.plan["mission_digest"],self.record,budget_plan(),NOW)["decision"],"held")
+
+    def test_role_contract_requires_assigned_executor_and_root(self):
+        self.enable_role_contract()
+        other={**self.identity,"owner":"fixture-reviewer"}
+        self.assertEqual(self.call("reserve","claim-a",activity="a",reservation_id="r1",identity=other)["reason"],
+                         "executor_not_assigned")
+        self.role_changes={"fact":{"controller_id":"fixture-agent"}}
+        self.assertEqual(self.call("reserve","claim-a",activity="a",reservation_id="r1")["reason"],
+                         "root_identity_unverified")
+        self.role_changes={}
+        self.claim()
+
+    def test_role_contract_review_exact_claim_criteria_and_artifacts(self):
+        self.enable_role_contract()
+        claim=self.claim()
+        self.assertEqual(self.consume(claim)["decision"],"start_recorded")
+        for changes in ({"review":{"reviewer":"other"}},
+                        {"review":{"claim_id":"c"*64}},
+                        {"review":{"handoff_digest":"c"*64}},
+                        {"handoff":{"criteria":{"unrelated":"PASS"}}},
+                        {"handoff":{"recipient":"fixture-root"}},
+                        {"handoff":{"artifacts":self.proof}}):
+            with self.subTest(changes=changes):
+                self.role_changes=changes
+                self.assertEqual(self.call("finish","finish",activity="a",claim_id=claim,verdict="passed",manifest=self.proof)["reason"],
+                                 "assigned_independent_review_not_bound")
+        self.role_changes={}
+        self.assertEqual(self.call("finish","finish",activity="a",claim_id=claim,verdict="passed",manifest=self.proof)["decision"],"recorded")
+
     def test_reserve_replay_and_single_use_start(self):
         claim = self.claim()
         replay = self.call("reserve", "claim-a", activity="a", reservation_id="r1")
