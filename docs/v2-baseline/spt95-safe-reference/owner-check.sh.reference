@@ -1,0 +1,8 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# Prints the ownership comment of a database, read from the server. Fails closed (no output, nonzero) on any problem.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; . "$HERE/pw.sh"
+db="${1:-}"; [[ "$db" =~ ^[a-z0-9_]+$ ]] || exit 64
+PSQL="$(command -v psql)" || exit 69
+exec "$PSQL" -w -h 127.0.0.1 -p 55432 -U example_user -d postgres -Atc "select coalesce(shobj_description(oid, 'pg_database'), '') from pg_database where datname = '$db'"

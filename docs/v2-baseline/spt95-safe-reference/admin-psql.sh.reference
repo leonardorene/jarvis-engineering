@@ -1,0 +1,4 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# Root-only administrative path, used by create-db.sh. Never given to the executor.
+exec docker exec __CONTAINER_OMITTED__ psql -U example_user -d postgres "$@"

@@ -1,0 +1,14 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# switch.sh <pay|core> <db> <switch> <on|off|state> : audited financial switch on a mission database, via guard.sh only.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; . "$HERE/pw.sh"
+kind="${1:?}"; db="${2:?}"; name="${3:?}"; act="${4:?}"
+case "$name" in payout_transfers|funding_grants) ;; *) echo "switch: unknown switch" >&2; exit 64;; esac
+if [ "$kind" = pay ]; then repo=__LOCAL_PATH_OMITTED__ script=scripts/financial-controls.js
+else repo=__LOCAL_PATH_OMITTED__ script=scripts/ops/financial-controls.js; fi
+case "$act" in
+  state) GUARD_DB="$db" "$HERE/guard.sh" -- psql -Atc "select coalesce((select enabled::text from financial_controls where name='$name'),'missing')";;
+  on|off) cd "$repo" && GUARD_DB="$db" "$HERE/guard.sh" -- node "$script" "$name" "$act" --by example-agent --reason "temporary: mission disposable database" > /dev/null;;
+  *) echo "switch: bad action" >&2; exit 64;;
+esac

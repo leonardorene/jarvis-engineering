@@ -1,0 +1,3 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+echo "dropdb shim: refused. Create mission databases through the audited docker exec path only." >&2; exit 64

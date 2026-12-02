@@ -1,0 +1,76 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# Deterministic proof of three guarantees. Stubs stand in for Postgres and for the switch: no database is touched
+# and nothing is connected to, except part A7 which reads ownership comments from the server (read only).
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; STAGED="${SAFE_STAGED:-}"
+T="$(mktemp -d)"; pass=0; fail=0; trap 'rm -rf "$T"' EXIT
+ok() { if [ "$2" = 0 ]; then pass=$((pass + 1)); echo "PASS $1"; else fail=$((fail + 1)); echo "FAIL $1"; fi; }
+OWN='owner: example disposable mission'
+FOUR="example_msn_ro2_contract_test example_msn_ro2_core_e2e_test example_msn_ro2_pay_e2e_test example_msn_ro2_pay_test"
+mk() { local d; d="$(mktemp -d "$T/sb.XXXX")"; cp -R "$HERE"/guard.sh "$HERE"/shims "$HERE"/strict-net-guard.js "$HERE"/switch.sh "$HERE"/pw.sh "$HERE"/owner-check.sh "$HERE"/allowed-databases.txt "$HERE"/create-db.sh "$HERE"/provision.sh "$HERE"/admin-psql.sh "$HERE"/run-with-switch.sh "$d"/ 2>/dev/null
+  [ -z "$STAGED" ] || cp -R "$STAGED"/. "$d"/; echo "$d"; }
+echo "=== A: the guard accepts exactly the four authorized databases, with ownership proven"
+SB="$(mk)"; mkdir "$SB/owner.d"
+printf '#!/bin/bash\n[ -f "%s/owner.d/$1" ] && cat "%s/owner.d/$1" || exit 1\n' "$SB" "$SB" > "$SB/owner-check.sh"; chmod +x "$SB/owner-check.sh"
+[ "$(cat "$SB/allowed-databases.txt")" = "$(printf '%s\n' $FOUR)" ]; ok "the allow list is exactly the four ro2 databases" $?
+G="$SB/guard.sh"; try() { GUARD_DB="$1" "$G" -- true >/dev/null 2>&1; }
+for d in $FOUR; do printf '%s' "$OWN" > "$SB/owner.d/$d"; try $d; ok "authorized and owned: $d" $?; done
+for d in example_msn_ro2_extra_test example_msn_od2_contract_test example_msn_i3a_run2_contract_test example_msn_i1av_pay_test example_msn_ro_contract_test example_dev example_demo_local postgres; do printf '%s' "$OWN" > "$SB/owner.d/$d"; try $d; [ $? -ne 0 ]; ok "refused although it carries the right comment: $d" $?; done
+printf '%s' 'owner: other disposable mission' > "$SB/owner.d/example_msn_ro2_contract_test"; try example_msn_ro2_contract_test; [ $? -ne 0 ]; ok "listed but with another owner comment" $?
+: > "$SB/owner.d/example_msn_ro2_contract_test"; try example_msn_ro2_contract_test; [ $? -ne 0 ]; ok "listed but with an empty comment" $?
+rm "$SB/owner.d/example_msn_ro2_contract_test"; try example_msn_ro2_contract_test; [ $? -ne 0 ]; ok "listed but the ownership check fails (fail closed)" $?
+printf '%s' "$OWN" > "$SB/owner.d/example_msn_ro2_contract_test"; try example_msn_ro2_contract_test; ok "CONTROL: restored comment is accepted again" $?
+# A7 live-server ownership check omitted from this sanitized reference.
+echo "=== B: a failed creation stops comment, migration and everything after"
+SB="$(mk)"; LOG="$SB/calls.log"
+cat > "$SB/admin-psql.sh" <<'STUB'
+#!/bin/bash
+echo "ADMIN $*" >> "$(dirname "$0")/calls.log"
+case "$*" in
+  *"select count(*) from pg_database"*) [ "${CHECK_FAIL:-0}" = 1 ] && exit 1; if [ -f "$(dirname "$0")/created" ]; then echo 1; else echo "${EXISTS:-0}"; fi;;
+  *"create database"*) [ "${FAIL_CREATE:-0}" = 1 ] && exit 1; touch "$(dirname "$0")/created";;
+  *"comment on database"*) [ "${FAIL_COMMENT:-0}" = 1 ] && exit 1;;
+  *shobj_description*) echo "${OWNER_REPORT:-owner: example disposable mission}";;
+esac; exit 0
+STUB
+printf '#!/bin/bash\necho "GUARD DB=$GUARD_DB $*" >> "$(dirname "$0")/calls.log"\n' > "$SB/guard.sh"; chmod +x "$SB"/*.sh
+run() { rm -f "$SB/created"; : > "$LOG"; cp "$HERE/allowed-databases.txt" "$SB/allowed-databases.txt"; env "$@" "$SB/provision.sh" example_msn_ro2_probe_test payment >/dev/null 2>&1; echo $?; }
+rc=$(run FAIL_CREATE=1); [ "$rc" = 72 ] && ! grep -q "comment on" "$LOG" && ! grep -q GUARD "$LOG" && ! grep -q probe "$SB/allowed-databases.txt"; ok "creation fails: no COMMENT, no migration, not authorized (rc=$rc)" $?
+rc=$(run EXISTS=1); [ "$rc" = 71 ] && ! grep -qE "create database|comment on" "$LOG" && ! grep -q GUARD "$LOG" && ! grep -q probe "$SB/allowed-databases.txt"; ok "database already exists: nothing touched (rc=$rc)" $?
+rc=$(run CHECK_FAIL=1); [ "$rc" = 70 ] && [ "$(grep -c ADMIN "$LOG")" = 1 ] && ! grep -q GUARD "$LOG"; ok "existence check fails: stops at once (rc=$rc)" $?
+rc=$(run FAIL_COMMENT=1); [ "$rc" = 74 ] && ! grep -q GUARD "$LOG" && ! grep -q probe "$SB/allowed-databases.txt"; ok "comment fails: no migration, not authorized (rc=$rc)" $?
+rc=$(run OWNER_REPORT=wrong); [ "$rc" = 75 ] && ! grep -q GUARD "$LOG" && ! grep -q probe "$SB/allowed-databases.txt"; ok "ownership not verified: no migration, not authorized (rc=$rc)" $?
+: > "$LOG"; cp "$HERE/allowed-databases.txt" "$SB/allowed-databases.txt"; "$SB/provision.sh" example_dev payment >/dev/null 2>&1; rc=$?; [ "$rc" = 64 ] && [ ! -s "$LOG" ]; ok "invalid name refused before any call (rc=$rc)" $?
+rc=$(run X=1); c=$(grep -n "create database" "$LOG" | head -1 | cut -d: -f1); m=$(grep -n "comment on" "$LOG" | head -1 | cut -d: -f1); g=$(grep -n GUARD "$LOG" | head -1 | cut -d: -f1); [ "$rc" = 0 ] && [ "$c" -lt "$m" ] && [ "$m" -lt "$g" ] && grep -q "example_msn_ro2_probe_test" "$SB/allowed-databases.txt"; ok "CONTROL: success runs create, comment, authorize, migrate in order (rc=$rc)" $?
+echo "=== C: the switch is restored only after every descendant is gone"
+mkc() { local d; d="$(mk)"; cat > "$d/switch.sh" <<'STUB'
+#!/bin/bash
+D="$(dirname "$0")"; case "$4" in
+  state) cat "$D/state" 2>/dev/null || echo false;;
+  on) echo true > "$D/state"; echo "on $3 ${5:-}" >> "$D/events";;
+  off) alive=no; [ -f "$D/gc.pid" ] && kill -0 "$(cat "$D/gc.pid")" 2>/dev/null && alive=yes; echo false > "$D/state"; echo "off descendant_alive=$alive" >> "$D/events";;
+esac
+STUB
+  printf '#!/bin/bash\nshift\nexec "$@"\n' > "$d/guard.sh"; chmod +x "$d"/*.sh; echo false > "$d/state"; echo "$d"; }
+cmd_with_stubborn_child() { cat > "$1/cmd.sh" <<STUB
+#!/bin/bash
+( trap '' TERM HUP INT; echo \$BASHPID > "$1/gc.pid"; sleep 9; "$1/switch.sh" pay db payout_transfers on late ) &
+wait
+STUB
+  chmod +x "$1/cmd.sh"; }
+RUNNER="${RUNNER_UNDER_TEST:-run-with-switch.sh}"
+SB="$(mkc)"; cmd_with_stubborn_child "$SB"; export SWITCH_AUDIT_LOG="$SB/audit"
+"$SB/$RUNNER" pay db payout_transfers -- bash "$SB/cmd.sh" & R=$!; sleep 1; kill -TERM $R; wait $R; rc=$?
+sleep 4
+[ "$rc" = 143 ]; ok "SIGTERM with a TERM-ignoring descendant: runner exits 143 (rc=$rc)" $?
+grep -q "off descendant_alive=no" "$SB/events"; ok "the switch was restored only after the descendant was gone" $?
+! grep -q "late" "$SB/events"; ok "the descendant never re-enabled the switch, not even after the grace period" $?
+[ "$(cat "$SB/state")" = false ]; ok "final state off" $?
+SB="$(mkc)"; export SWITCH_AUDIT_LOG="$SB/audit"; printf '#!/bin/bash\nsleep 20 &\necho $! > "%s/gc.pid"\nexit 0\n' "$SB" > "$SB/cmd.sh"; chmod +x "$SB/cmd.sh"
+"$SB/$RUNNER" pay db payout_transfers -- bash "$SB/cmd.sh"; rc=$?; sleep 0.5
+[ "$rc" = 0 ] && grep -q "off descendant_alive=no" "$SB/events" && [ "$(cat "$SB/state")" = false ]; ok "normal exit leaving a background descendant: it is ended before restoring (rc=$rc)" $?
+SB="$(mkc)"; export SWITCH_AUDIT_LOG="$SB/audit"; "$SB/$RUNNER" pay db payout_transfers -- bash -c 'exit 7'; rc=$?; [ "$rc" = 7 ] && [ "$(cat "$SB/state")" = false ]; ok "failing command: exit code kept, switch off (rc=$rc)" $?
+SB="$(mkc)"; export SWITCH_AUDIT_LOG="$SB/audit"; echo true > "$SB/state"; printf '#!/bin/bash\ntouch "%s/ran"\n' "$SB" > "$SB/cmd.sh"; chmod +x "$SB/cmd.sh"
+"$SB/$RUNNER" pay db payout_transfers -- bash "$SB/cmd.sh"; rc=$?; [ "$rc" = 97 ] && [ ! -e "$SB/ran" ]; ok "switch already on: refused, nothing ran (rc=$rc)" $?
+echo "RESULT pass=$pass fail=$fail"; [ $fail = 0 ]

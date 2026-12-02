@@ -1,0 +1,4 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+for a in "$@"; do case "$a" in -h*|-p*|--host*|--port*) echo "pg_isready shim: $a not allowed" >&2; exit 64;; esac; done
+exec "$(PATH="$GUARD_ORIG_PATH" command -v pg_isready)" -h 127.0.0.1 -p 55432 "$@"

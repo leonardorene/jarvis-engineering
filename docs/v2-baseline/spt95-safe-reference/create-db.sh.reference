@@ -1,0 +1,14 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# create-db.sh <name>: create a mission database and stamp its ownership. Every step needs the previous one to succeed.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; A="$HERE/admin-psql.sh"; name="${1:-}"
+OWNER='owner: example disposable mission'
+[[ "$name" =~ ^example_msn_[a-z0-9_]+_test$ ]] || { echo "create-db: invalid name" >&2; exit 64; }
+n="$("$A" -Atc "select count(*) from pg_database where datname='$name'")" || { echo "create-db: cannot check existence" >&2; exit 70; }
+[ "$n" = 0 ] || { echo "create-db: $name already exists; nothing touched" >&2; exit 71; }
+"$A" -qc "create database $name" || { echo "create-db: creation failed; stopping, no comment, no migration" >&2; exit 72; }
+[ "$("$A" -Atc "select count(*) from pg_database where datname='$name'")" = 1 ] || { echo "create-db: not found after creation" >&2; exit 73; }
+"$A" -qc "comment on database $name is '$OWNER'" || { echo "create-db: comment failed" >&2; exit 74; }
+[ "$("$A" -Atc "select shobj_description(oid,'pg_database') from pg_database where datname='$name'")" = "$OWNER" ] || { echo "create-db: ownership not verified" >&2; exit 75; }
+echo "created $name"

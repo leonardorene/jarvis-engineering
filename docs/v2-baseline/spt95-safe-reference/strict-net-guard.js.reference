@@ -1,0 +1,27 @@
+// SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+'use strict'
+// Preload for every node process started under guard.sh: only 127.0.0.1:55432 and the ports named in
+// GUARD_PORTS may be connected. Anything else, including hostnames and the shared Redis, is refused
+// before a connection is attempted.
+const net = require('node:net')
+// Development, shared and default ports can never be allowed, whatever GUARD_PORTS says.
+const forbidden = new Set([5432, 5433, 6379, 56379, 3000, 3002, 5050])
+const allowed = new Set([55432, ...String(process.env.GUARD_PORTS || '').split(',').map(Number).filter((p) => p && !forbidden.has(p))])
+const original = net.Socket.prototype.connect
+function target (args) {
+  let a = Array.isArray(args[0]) ? args[0][0] : args[0]
+  if (a && typeof a === 'object') return a.path ? null : { port: Number(a.port), host: a.host || 'localhost' }
+  if (typeof a === 'string' && !/^\d+$/.test(a)) return null // unix socket path
+  return { port: Number(a), host: args[1] || 'localhost' }
+}
+net.Socket.prototype.connect = function (...args) {
+  const t = target(args)
+  if (t && !(t.host === '127.0.0.1' && allowed.has(t.port))) {
+    const error = new Error(`strict-net-guard refused ${t.host}:${t.port}`)
+    error.code = 'EACCES'
+    throw error
+  }
+  return original.apply(this, args)
+}
+
+module.exports = { allowed, forbidden }

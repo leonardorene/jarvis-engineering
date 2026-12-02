@@ -1,0 +1,23 @@
+# SANITIZED ARCHIVAL REFERENCE — not an executable operational copy.
+#!/bin/bash
+# run-with-switch.sh <pay|core> <db> <switch> -- command...
+# The switch is off before and after. The command runs in its own process group; on any exit that whole group
+# (descendants included) is ended and proven gone BEFORE the switch is restored. If the group cannot be emptied
+# the switch is not touched and the exit code is 99. Not covered: a descendant that starts its own session.
+set -u
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"; kind="${1:?}"; db="${2:?}"; name="${3:?}"; [ "${4:-}" = "--" ] || { echo "usage" >&2; exit 64; }; shift 4
+LOG="${SWITCH_AUDIT_LOG:-$HERE/switch-audit.log}"; say() { echo "$(date -u +%FT%TZ) $kind $db $name $*" >> "$LOG"; }
+pgid=
+alive() { kill -0 -- "-$pgid" 2>/dev/null; }
+emptied() { local i; for i in $(seq 1 60); do alive || return 0; sleep 0.1; done; ! alive; }
+[ "$("$HERE/switch.sh" "$kind" "$db" "$name" state)" = false ] || { say "refused: initial state is not off"; exit 97; }
+cleanup() { local rc=$?; trap - EXIT INT TERM HUP
+  if [ -n "$pgid" ] && alive; then
+    kill -TERM -- "-$pgid" 2>/dev/null
+    if ! emptied; then kill -KILL -- "-$pgid" 2>/dev/null; emptied || { say "ALERT process group $pgid could not be emptied; switch NOT restored"; echo "ALERT process group could not be emptied; switch not restored" >&2; exit 99; }; fi
+  fi
+  say "group gone"; "$HERE/switch.sh" "$kind" "$db" "$name" off; local v; v="$("$HERE/switch.sh" "$kind" "$db" "$name" state)"; say "final=$v rc=$rc"; [ "$v" = false ] || exit 99; exit $rc; }
+trap cleanup EXIT; trap 'exit 130' INT; trap 'exit 143' TERM; trap 'exit 129' HUP
+"$HERE/switch.sh" "$kind" "$db" "$name" on || exit 96; say "on=$("$HERE/switch.sh" "$kind" "$db" "$name" state)"
+python3 -c 'import os,sys; os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' env GUARD_DB="$db" "$HERE/guard.sh" -- "$@" & pgid=$!
+wait $pgid; rc=$?; exit $rc
