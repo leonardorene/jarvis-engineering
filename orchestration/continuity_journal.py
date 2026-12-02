@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import tempfile
 
 VERSION = 1
 GENESIS_ID = "journal:genesis"
@@ -116,6 +117,7 @@ class ContinuityJournal:
         self.directory = Path(directory)
         self.path = self.directory / "continuity-v2.jsonl"
         self.lock_path = self.directory / "continuity-v2.lock"
+        self.anchor_path = self.directory / "continuity-v2.anchor"
 
     def _sync_directory(self):
         fd = os.open(self.directory, os.O_RDONLY | os.O_DIRECTORY)
@@ -123,6 +125,37 @@ class ContinuityJournal:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+    def _anchor_bytes(self, event):
+        return _canonical({"version": VERSION, "seq": event["seq"], "digest": event["digest"]}) + b"\n"
+
+    def _verify_anchor(self, events):
+        fd = _open_private(self.anchor_path, os.O_RDONLY)
+        with os.fdopen(fd, "rb") as file:
+            actual = file.read(4097)
+        if actual != self._anchor_bytes(events[-1]):
+            raise JournalError("journal tip differs from independently published anchor; reconcile")
+
+    def _publish_anchor(self, event, initial=False):
+        data = self._anchor_bytes(event)
+        if initial:
+            fd = _open_private(self.anchor_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL)
+            with os.fdopen(fd, "wb") as file:
+                file.write(data)
+                file.flush()
+                os.fsync(file.fileno())
+        else:
+            fd, tmp = tempfile.mkstemp(prefix=".continuity-anchor-", dir=self.directory)
+            try:
+                with os.fdopen(fd, "wb") as file:
+                    file.write(data)
+                    file.flush()
+                    os.fsync(file.fileno())
+                os.replace(tmp, self.anchor_path)
+            finally:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+        self._sync_directory()
 
     def initialize(self):
         """Explicit one-time provisioning. Never adopt or reset an existing file.
@@ -140,7 +173,7 @@ class ContinuityJournal:
                 file.write(_canonical(genesis) + b"\n")
                 file.flush()
                 os.fsync(file.fileno())
-            self._sync_directory()
+            self._publish_anchor(genesis, initial=True)
             return genesis
         finally:
             os.close(lock_fd)
@@ -159,7 +192,9 @@ class ContinuityJournal:
         with self._locked(False):
             fd = _open_private(self.path, os.O_RDONLY)
             with os.fdopen(fd, "rb") as file:
-                return decode(file.read())
+                events = decode(file.read())
+                self._verify_anchor(events)
+                return events
 
     def append(self, *, event_id, kind, payload, expected_tip):
         """Compare-and-append under one lock. Replay acknowledges persisted bytes.
@@ -175,6 +210,7 @@ class ContinuityJournal:
             fd = _open_private(self.path, os.O_RDWR)
             with os.fdopen(fd, "r+b") as file:
                 events = decode(file.read())
+                self._verify_anchor(events)
                 old = next((event for event in events if event["event_id"] == event_id), None)
                 if old is not None:
                     if old["kind"] != kind or _canonical(old["payload"]) != _canonical(payload):
@@ -192,6 +228,7 @@ class ContinuityJournal:
                 file.write(_canonical(event) + b"\n")
                 file.flush()
                 os.fsync(file.fileno())
+                self._publish_anchor(event)
                 return {"status": "recorded", "replayed": False,
                         "event": event, "tip": event["digest"]}
 
@@ -207,6 +244,7 @@ class ContinuityJournal:
             fd = _open_private(self.path, os.O_RDWR)
             with os.fdopen(fd, "r+b") as file:
                 events = decode(file.read())
+                self._verify_anchor(events)
                 result, spec = decide(events)
                 if spec is None:
                     return result
@@ -219,4 +257,5 @@ class ContinuityJournal:
                 file.write(_canonical(event) + b"\n")
                 file.flush()
                 os.fsync(file.fileno())
+                self._publish_anchor(event)
                 return {**result, "event_digest": event["digest"], "sequence": event["seq"]}

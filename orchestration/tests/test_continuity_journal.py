@@ -83,6 +83,42 @@ class ContinuityJournalTests(unittest.TestCase):
             self.append("e2")
         self.assertEqual(self.journal.path.read_bytes(), before)
 
+    def test_complete_tail_truncation_does_not_erase_history(self):
+        genesis = self.journal.path.read_bytes()
+        self.append()
+        anchor = self.journal.anchor_path.read_bytes()
+        self.journal.path.write_bytes(genesis)
+        with self.assertRaisesRegex(JournalError, "published anchor"):
+            self.journal.read()
+        with self.assertRaisesRegex(JournalError, "published anchor"):
+            self.append("new")
+        self.assertEqual(self.journal.path.read_bytes(), genesis)
+        self.assertEqual(self.journal.anchor_path.read_bytes(), anchor)
+
+    def test_cut_after_event_before_anchor_requires_explicit_reconciliation(self):
+        original = self.journal._publish_anchor
+        old_anchor = self.journal.anchor_path.read_bytes()
+        def cut(*args, **kwargs):
+            raise OSError("simulated cut after fsync")
+        self.journal._publish_anchor = cut
+        with self.assertRaises(OSError):
+            self.append()
+        self.journal._publish_anchor = original
+        persisted = self.journal.path.read_bytes()
+        self.assertEqual(len(decode(persisted)), 2)
+        with self.assertRaisesRegex(JournalError, "published anchor"):
+            self.append()
+        self.assertEqual(self.journal.path.read_bytes(), persisted)
+        self.assertEqual(self.journal.anchor_path.read_bytes(), old_anchor)
+
+    def test_missing_anchor_is_not_recreated(self):
+        self.journal.anchor_path.unlink()
+        with self.assertRaises(FileNotFoundError):
+            self.journal.read()
+        with self.assertRaises(FileNotFoundError):
+            self.append()
+        self.assertFalse(self.journal.anchor_path.exists())
+
     def test_internal_tamper_is_preserved(self):
         self.append(payload={"attempt": 1})
         before = self.journal.path.read_bytes().replace(b'"attempt":1', b'"attempt":2')
