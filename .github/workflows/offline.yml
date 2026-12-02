@@ -12,6 +12,8 @@ jobs:
           python-version: '3.12'
       - name: Memory core tests
         run: cd memory-core && python -m unittest -v test_jarvis_memory
+      - name: Synthetic hook isolation fixtures
+        run: python scripts/synthetic_hook_isolation.py
       - name: Installer lifecycle tests
         run: python -m unittest discover -s installer -p "test_*.py" -v
       - name: Orchestration contract tests
