@@ -4,8 +4,6 @@ Trusted controllers supply isolated observations and artifact roots. A hash
 binds bytes, not correctness or reviewer authenticity. Experimental results
 are not policy promotion and cannot bypass current native admission.
 """
-from collections import Counter
-from decimal import Decimal
 from pathlib import PurePosixPath
 import re
 
@@ -15,13 +13,13 @@ from providers import provider_identity, _aware
 MODES = {"H2", "B2"}
 DESIGN = {"experiment_id", "mode", "task_digest", "revision", "suite_digest",
           "environment_digest", "frozen_at", "workers", "limits", "reviewer",
-          "criteria"}
+          "criteria", "token_basis"}
 WORKER = {"id", "provider", "account_id", "model", "reasoning", "workspace"}
 LIMIT = {"tokens", "elapsed_seconds"}
 ROW = {"worker", "design_digest", "revision", "suite_digest", "environment_digest",
        "started_at", "ended_at", "outcome", "tokens", "criteria", "manifest",
        "reviewer", "review_verdict", "review_manifest", "writes_observed",
-       "proof_class", "candidate_digest"}
+       "proof_class", "candidate_digest", "worker_config", "token_basis"}
 OUTCOMES = {"accepted", "failed", "blocked", "timeout"}
 
 
@@ -60,6 +58,8 @@ def freeze(design):
         raise ValueError("missing experiment identity")
     if not all(_hash(design[k]) for k in ("task_digest", "suite_digest", "environment_digest")) or not _hash(design["revision"], (40,64)):
         raise ValueError("experiment must pin task, revision, tests and environment")
+    if not _text(design["token_basis"]):
+        raise ValueError("comparable token accounting basis required")
     _time(design["frozen_at"])
     criteria = design["criteria"]
     if not isinstance(criteria, list) or not criteria or not all(_text(k) for k in criteria) or len(criteria) != len(set(criteria)):
@@ -101,6 +101,8 @@ def adjudicate(design, observations, evidence_root):
     """
     plan=freeze(design)
     ids=set(plan["workers"])
+    configs={w["id"]: w for w in design["workers"]}
+    intervals=[]
     if not isinstance(observations,list):
         raise ValueError("observations must be a list")
     seen={}
@@ -109,6 +111,8 @@ def adjudicate(design, observations, evidence_root):
             raise ValueError("unknown or duplicate observation")
         if any(r[k]!=design[k] for k in ("revision","suite_digest","environment_digest")) or r["design_digest"]!=plan["design_digest"]:
             raise ValueError("observation does not bind frozen experiment")
+        if r["worker_config"]!=configs[r["worker"]] or r["token_basis"]!=design["token_basis"]:
+            raise ValueError("worker configuration or token accounting drift")
         if r["reviewer"]!=design["reviewer"] or r["review_verdict"] not in ("PASS","FAIL","NOT_RUN"):
             raise ValueError("review binding invalid")
         if r["outcome"] not in OUTCOMES or r["proof_class"] not in ("offline_fixture","native_observed"):
@@ -116,6 +120,7 @@ def adjudicate(design, observations, evidence_root):
         start,end=_time(r["started_at"]),_time(r["ended_at"])
         if not _time(design["frozen_at"])<=start<=end:
             raise ValueError("invalid observation interval")
+        intervals.append((start,end))
         if r["tokens"] is not None and not _integer(r["tokens"]):
             raise ValueError("invalid token count")
         if type(r["writes_observed"]) is not bool:
@@ -146,7 +151,13 @@ def adjudicate(design, observations, evidence_root):
     eligible=[r for r in seen.values() if r["eligible"]]
     winner=None
     reason="incomplete_or_mixed_evidence"
-    if complete and len(classes)==1:
+    if complete and len(classes)==1 and any("read_only_violation" in r["reasons"] for r in seen.values()):
+        reason="security_violation_reconcile_experiment"
+    elif complete and len(classes)==1 and any(r["tokens"] is None for r in seen.values()):
+        reason="incomplete_token_measurement"
+    elif complete and len(classes)==1 and max(intervals[0][0],intervals[1][0])<min(intervals[0][1],intervals[1][1]):
+        reason="overlapping_intervals_not_authorized"
+    elif complete and len(classes)==1:
         reason="no_eligible_candidate"
         if len(eligible)==1:
             winner=eligible[0]["worker"];reason="only_candidate_meeting_all_gates"
