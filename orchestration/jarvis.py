@@ -285,6 +285,7 @@ def main(argv=None):
     q = sub.add_parser('collect-traycer', help='One-shot allowlisted CLI shadow read; no dispatch'); q.add_argument('binary'); q.add_argument('harness')
     q = sub.add_parser('manual-pilot', help='Record or inspect external operator receipts; no execution authorization'); q.add_argument('design'); q.add_argument('journal_dir'); q.add_argument('evidence_root'); q.add_argument('stage', choices=('status','freeze','executor_start','executor_result','reviewer_start','reviewer_result','close')); q.add_argument('--receipt')
     q = sub.add_parser('pilot-scope', help='Compare pinned Git trees for exact allowed additions; no checkout or authorization'); q.add_argument('binary'); q.add_argument('repository'); q.add_argument('base_revision'); q.add_argument('candidate_revision'); q.add_argument('expected_additions', nargs='+')
+    q = sub.add_parser('pilot-scope-policy', help='Verify exact allowed additions/modifications against pinned Git trees'); q.add_argument('binary'); q.add_argument('repository'); q.add_argument('base_revision'); q.add_argument('candidate_revision'); q.add_argument('policy')
     sub.add_parser('doctor'); sub.add_parser('compat'); sub.add_parser('smoke'); sub.add_parser('routing-history')
     e = sub.add_parser('emit'); e.add_argument('type'); e.add_argument('mission'); e.add_argument('--data', default='{}')
     m = sub.add_parser('mission'); m.add_argument('mission')
@@ -359,6 +360,12 @@ def main(argv=None):
         if out['status']=='BLOCKED': print(json.dumps(out,indent=2)); return 1
     elif a.cmd == 'pilot-scope':
         out=__import__('pilot_scope').inspect(a.binary,a.repository,a.base_revision,a.candidate_revision,a.expected_additions)
+        if out['status']=='BLOCKED': print(json.dumps(out,indent=2)); return 1
+    elif a.cmd == 'pilot-scope-policy':
+        try:
+            out=__import__('pilot_scope').inspect(a.binary,a.repository,a.base_revision,a.candidate_revision,policy=json.loads(Path(a.policy).read_text()))
+        except (ValueError,OSError,TypeError,KeyError,AttributeError):
+            out={'status':'BLOCKED','reasons':['invalid_scope_policy'],'authorizes_execution':False}
         if out['status']=='BLOCKED': print(json.dumps(out,indent=2)); return 1
     elif a.cmd == 'doctor': out = doctor(Path(a.home) if a.home else None)
     elif a.cmd == 'compat': out = compat()

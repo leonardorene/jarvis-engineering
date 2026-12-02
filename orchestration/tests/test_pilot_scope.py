@@ -57,3 +57,41 @@ class PilotScopeTests(unittest.TestCase):
             git("add","route.js");git("commit","-qm","out of scope")
             self.assertEqual(p.inspect(binary,str(root),base,git("rev-parse","HEAD"),["test.js"])["status"],"BLOCKED")
             self.assertEqual(p.inspect(binary,str(root),"HEAD",candidate,["test.js"])["status"],"BLOCKED")
+
+    def test_policy_allows_only_exact_regular_changes(self):
+        base={"app.dart":{"mode":"100644","oid":"a"*40},"service.dart":{"mode":"100644","oid":"b"*40}}
+        candidate={**base,"app.dart":{"mode":"100644","oid":"c"*40},"test.dart":{"mode":"100644","oid":"d"*40}}
+        policy={"allowed_additions":["test.dart"],"required_additions":["test.dart"],
+                "allowed_modifications":["app.dart"],"required_modifications":["app.dart"]}
+        result=p.compare_policy(base,candidate,policy)
+        self.assertEqual(result["status"],"PASS_TRACKED_SCOPE")
+        self.assertFalse(result["acceptance_verified"])
+        candidate["service.dart"]={"mode":"100644","oid":"e"*40}
+        self.assertEqual(p.compare_policy(base,candidate,policy)["status"],"BLOCKED")
+
+    def test_policy_optional_changes_and_required_missing(self):
+        base={"app.dart":{"mode":"100644","oid":"a"*40},"other.dart":{"mode":"100644","oid":"b"*40}}
+        candidate={**base,"app.dart":{"mode":"100644","oid":"c"*40}}
+        policy={"allowed_additions":["test.dart"],"required_additions":[],
+                "allowed_modifications":["app.dart","other.dart"],"required_modifications":["app.dart"]}
+        self.assertEqual(p.compare_policy(base,candidate,policy)["status"],"PASS_TRACKED_SCOPE")
+        policy["required_additions"]=["test.dart"]
+        self.assertEqual(p.compare_policy(base,candidate,policy)["status"],"BLOCKED")
+
+    def test_policy_rejects_deletion_mode_change_and_noop(self):
+        base={"app.dart":{"mode":"100644","oid":"a"*40},"other.dart":{"mode":"100644","oid":"b"*40}}
+        policy={"allowed_additions":[],"required_additions":[],
+                "allowed_modifications":["app.dart"],"required_modifications":[]}
+        for candidate in (base,{"app.dart":base["app.dart"]},
+                          {**base,"app.dart":{"mode":"100755","oid":"a"*40}}):
+            self.assertEqual(p.compare_policy(base,candidate,policy)["status"],"BLOCKED")
+
+    def test_policy_rejects_inconsistent_paths(self):
+        base={"app.dart":{"mode":"100644","oid":"a"*40}}
+        policy={"allowed_additions":["app.dart"],"required_additions":[],
+                "allowed_modifications":[],"required_modifications":[]}
+        with self.assertRaises(ValueError):
+            p.compare_policy(base,base,policy)
+        policy["allowed_additions"]=["../escape"]
+        with self.assertRaises(ValueError):
+            p.compare_policy(base,base,policy)

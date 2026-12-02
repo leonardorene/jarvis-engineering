@@ -58,7 +58,42 @@ def compare(base,candidate,expected_additions):
             "acceptance_verified":False,"transient_effects_verified":False}
 
 
-def inspect(binary,repository,base_revision,candidate_revision,expected_additions):
+def compare_policy(base,candidate,policy):
+    """Exact paths, separate optional/required additions and modifications.
+
+    No globs, removals, mode changes, symlinks, submodules or empty delivery.
+    This proves only committed tree scope, not transient effects or semantics.
+    """
+    if not isinstance(policy,dict) or set(policy)!={"allowed_additions","allowed_modifications",
+                                                     "required_additions","required_modifications"}:
+        raise ValueError("invalid scope policy")
+    paths={}
+    for key,values in policy.items():
+        if not isinstance(values,list) or len(set(_path(v) for v in values))!=len(values):
+            raise ValueError("invalid exact path list")
+        paths[key]=set(values)
+    aa,am=paths["allowed_additions"],paths["allowed_modifications"]
+    ra,rm=paths["required_additions"],paths["required_modifications"]
+    if (not (aa or am) or aa&am or not ra<=aa or not rm<=am or aa&base.keys()
+            or not am<=base.keys() or any(base[p]["mode"]!="100644" for p in am)):
+        raise ValueError("policy inconsistent with baseline")
+    added=set(candidate)-set(base)
+    removed=set(base)-set(candidate)
+    modified={p for p in base.keys()&candidate.keys() if base[p]!=candidate[p]}
+    reasons=[]
+    if not ra<=added or not added<=aa: reasons.append("addition_scope_mismatch")
+    if not rm<=modified or not modified<=am: reasons.append("modification_scope_mismatch")
+    if removed: reasons.append("tracked_removal")
+    if not (added or modified): reasons.append("empty_delivery")
+    if any(candidate[p]["mode"]!="100644" for p in added|modified):
+        reasons.append("unexpected_file_mode")
+    return {"status":"PASS_TRACKED_SCOPE" if not reasons else "BLOCKED",
+            "reasons":reasons,"added":sorted(added),"removed":sorted(removed),
+            "modified":sorted(modified),"authorizes_execution":False,
+            "acceptance_verified":False,"transient_effects_verified":False}
+
+
+def inspect(binary,repository,base_revision,candidate_revision,expected_additions=None,*,policy=None):
     try:
         binary=Path(binary)
         root=Path(repository)
@@ -81,8 +116,10 @@ def inspect(binary,repository,base_revision,candidate_revision,expected_addition
                 raise ValueError("exact commit required")
         base=parse_tree(git("ls-tree","-r","-z","--full-tree",base_revision))
         candidate=parse_tree(git("ls-tree","-r","-z","--full-tree",candidate_revision))
-        return {**compare(base,candidate,expected_additions),
-                "base_revision":base_revision,"candidate_revision":candidate_revision}
+        if (policy is None)==(expected_additions is None):
+            raise ValueError("exactly one scope contract required")
+        result=compare_policy(base,candidate,policy) if policy is not None else compare(base,candidate,expected_additions)
+        return {**result,"base_revision":base_revision,"candidate_revision":candidate_revision}
     except (ValueError,TypeError,KeyError,OSError,subprocess.SubprocessError):
         return {"status":"BLOCKED","reasons":["invalid_or_unavailable_git_tree"],
                 "authorizes_execution":False,"acceptance_verified":False,
