@@ -31,7 +31,7 @@ EVENT_VERSION = '1.0'
 SUPPORTED_CONTRACTS = {'1.0'}
 EVENT_TYPES = ('mission.created', 'stage.completed', 'routing.decided', 'checkpoint.recorded', 'agent.state', 'mission.completed', 'mission.blocked')
 STAGES = ('discovery', 'context', 'readiness', 'planning', 'routing', 'delegation', 'checkpoint', 'recovery', 'validation', 'evidence', 'learning', 'recommendation')
-PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'recovery_policy.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
+PAYLOAD = ('contracts', 'intel', 'validate.py', 'providers.py', 'economy.py', 'resilience.py', 'continuity_journal.py', 'recovery_policy.py', 'efficiency.py', 'knowledge.py', 'proactive.py', 'jarvis_intel.py', 'e2e.py', 'examples', 'jarvis.py')
 
 
 def _now(): return datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
