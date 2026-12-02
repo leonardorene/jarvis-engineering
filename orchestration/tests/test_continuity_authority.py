@@ -6,9 +6,9 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from continuity_authority import OfflineAuthority, artifact_digest, project
+from continuity_authority import OfflineAuthority, artifact_digest, project, digest
 from continuity_journal import ContinuityJournal
-from budget_capacity import reserve, reconcile
+from budget_capacity import reserve, reconcile, _hold_digest
 from test_budget_capacity import record, plan as budget_plan
 from test_native_budget import NOW
 
@@ -20,7 +20,7 @@ class AuthorityTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.journal = ContinuityJournal(self.root)
         self.journal.initialize()
-        self.plan = {"mission_id": "m1", "mission_digest": "a" * 64,
+        self.plan = {"mission_id": "m1", "mission_digest": "a" * 64, "budget_cap_pp": {"five_hour": 12, "weekly": 12},
                      "activities": [{"id": "a", "depends_on": []},
                                     {"id": "b", "depends_on": ["a"]},
                                     {"id": "c", "depends_on": []}]}
@@ -31,7 +31,8 @@ class AuthorityTests(unittest.TestCase):
         self.record = record(weekly=20)
         self.flags = dict(ownership_verified=True, isolation_verified=True,
                           resources_ready=True, authorization_verified=True,
-                          result_verified=True, quiescent=True, invalidation_verified=True)
+                          result_verified=True, quiescent=True, invalidation_verified=True,
+                          recovery_verified=True, failure_kind="test_failed", effect="none_proven")
         self.authority = OfflineAuthority(self.journal, self.root, self.observe, lambda: NOW)
         self.checkpoint = self.artifact("checkpoint.txt", "initial")
         self.proof = self.artifact("result.txt", "fixture result")
@@ -43,11 +44,12 @@ class AuthorityTests(unittest.TestCase):
         (self.root / name).write_text(content)
         return {name: artifact_digest(self.root, name)}
 
-    def observe(self, operation, identity, activity):
+    def observe(self, operation, identity, activity, request, checkpoint):
         return {"identity": self.identity, "source": "trusted_offline_fixture",
                 "checked_at": "2026-11-29T19:15:00Z",
                 "valid_until": "2026-11-29T19:30:00Z",
-                "provider_record": self.record, **self.flags}
+                "provider_record": self.record, "request_digest": digest(request),
+                "checkpoint_digest": digest(checkpoint), **self.flags}
 
     def call(self, op, key, **kw):
         result = self.authority.apply(self.plan, op, key, kw.pop("identity", self.identity), **kw)
@@ -163,7 +165,7 @@ class AuthorityTests(unittest.TestCase):
 
     def test_second_mission_cannot_claim_shared_account(self):
         self.claim()
-        plan2 = {"mission_id": "m2", "mission_digest": "c" * 64,
+        plan2 = {"mission_id": "m2", "mission_digest": "c" * 64, "budget_cap_pp": {"five_hour": 12, "weekly": 12},
                  "activities": [{"id": "a", "depends_on": []}]}
         self.assertEqual(self.authority.apply(plan2, "publish", "pub", self.identity,
                                              manifest=self.checkpoint)["decision"], "published")
@@ -172,6 +174,68 @@ class AuthorityTests(unittest.TestCase):
         result = self.authority.apply(plan2, "reserve", "claim", self.identity,
                                       activity="a", reservation_id="r2")
         self.assertEqual(result["reason"], "cross_mission_claim_conflict")
+
+    def finish_failed(self):
+        claim = self.claim()
+        self.assertEqual(self.consume(claim)["decision"], "start_recorded")
+        self.assertEqual(self.call("finish", "fail-1", activity="a", claim_id=claim,
+                                   verdict="failed", manifest=self.proof)["decision"], "recorded")
+        return claim
+
+    def release_first(self):
+        def observe(rid, hold):
+            sample = copy.deepcopy(self.record)
+            sample["budget"]["checked_at"] = sample["budget"]["sampled_at"] = "2026-11-29T19:19:00Z"
+            return {"source": "trusted_offline_fixture", "reservation_event": rid,
+                    "hold_digest": _hold_digest(hold), "quiescent": True,
+                    "effects_reconciled": True, "proof_ref": "fixture:result",
+                    "settled_at": "2026-11-29T19:17:00Z", "checked_at": "2026-11-29T19:20:00Z",
+                    "provider_record": sample}
+        self.assertEqual(reconcile(self.journal, "r1", "release-1", observe, lambda: NOW)["decision"], "released")
+
+    def test_one_causal_retry_preserves_failure_and_second_failure_opens_circuit(self):
+        first = self.finish_failed()
+        self.assertEqual(reserve(self.journal, "r2", self.plan["mission_digest"], self.record,
+                                 budget_plan(), NOW)["decision"], "held")
+        repair = self.artifact("repair.txt", "causal repair")
+        self.assertEqual(self.call("retry", "retry-1", activity="a", reservation_id="r2",
+                                   manifest=repair)["reason"], "previous_budget_not_reconciled")
+        self.release_first()
+        self.assertEqual(self.call("retry", "bad-repair", activity="a", reservation_id="r2",
+                                   manifest=self.proof)["reason"], "repair_must_be_new_evidence")
+        self.flags["recovery_verified"] = False
+        self.assertEqual(self.call("retry", "unverified", activity="a", reservation_id="r2",
+                                   manifest=repair)["decision"], "defer")
+        self.flags["recovery_verified"] = True
+        second = self.call("retry", "retry-1", activity="a", reservation_id="r2", manifest=repair)
+        self.assertEqual(second["decision"], "admit", second)
+        self.assertNotEqual(first, second["claim_id"])
+        self.assertEqual(self.call("consume", "start-2", activity="a", reservation_id="r2",
+                                   claim_id=second["claim_id"])["decision"], "start_recorded")
+        self.assertEqual(self.call("finish", "fail-2", activity="a", claim_id=second["claim_id"],
+                                   verdict="failed", manifest=self.proof)["decision"], "recorded")
+        state = project(self.journal.read(), self.plan)
+        self.assertEqual(len(state["failures"]), 2)
+        self.assertEqual([a["attempt"] for a in state["activities"]["a"]["attempts"]], [1, 2])
+        self.assertTrue(state["activities"]["a"]["circuit_open"])
+        self.assertEqual(self.call("retry", "retry-2", activity="a", reservation_id="r2",
+                                   manifest=repair)["decision"], "defer")
+
+    def test_mission_cap_is_cumulative_even_after_release(self):
+        self.finish_failed()
+        self.release_first()
+        for name in ("r2", "r3", "r4"):
+            self.assertEqual(reserve(self.journal, name, self.plan["mission_digest"], self.record,
+                                     budget_plan(), NOW)["decision"], "held")
+        repair = self.artifact("repair.txt", "repair")
+        self.assertEqual(self.call("retry", "retry", activity="a", reservation_id="r2",
+                                   manifest=repair)["reason"], "cumulative_mission_cap_exceeded")
+
+    def test_security_failure_never_retries(self):
+        self.flags["failure_kind"] = "guard_bypass"
+        self.finish_failed()
+        state = project(self.journal.read(), self.plan)
+        self.assertTrue(state["activities"]["a"]["circuit_open"])
 
     def test_plan_change_and_cycle_rejected(self):
         changed = copy.deepcopy(self.plan)

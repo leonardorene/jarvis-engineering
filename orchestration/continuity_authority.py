@@ -11,17 +11,21 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import stat
+from decimal import Decimal
+from copy import deepcopy
 from datetime import datetime, timezone
 
 from continuity_journal import JournalError
 import budget_capacity
 import providers
+import recovery_policy
 
 IDENTITY = {"repository", "host", "checkout_id", "worktree", "owner",
             "generation", "revision", "scope", "provider", "account_id"}
 PREFIX = "ec:"
 MAX_ARTIFACT = 1_048_576
-OPS = {"publish", "reserve", "consume", "finish", "stop", "uncertain", "invalidate"}
+OPS = {"publish", "reserve", "retry", "consume", "finish", "stop", "uncertain", "invalidate"}
+CLAIM_KINDS = {"ec:reserve", "ec:retry"}
 
 
 def digest(value):
@@ -57,10 +61,15 @@ def identity_ok(value):
 
 def graph(plan):
     """Validate an immutable activity DAG; do not accept caller snapshots."""
-    if not isinstance(plan, dict) or set(plan) != {"mission_id", "mission_digest", "activities"}:
+    if not isinstance(plan, dict) or set(plan) != {"mission_id", "mission_digest", "activities", "budget_cap_pp"}:
         raise ValueError("invalid plan")
     if not ident(plan["mission_id"]) or not sha(plan["mission_digest"]):
         raise ValueError("invalid mission identity")
+    caps = plan["budget_cap_pp"]
+    if not isinstance(caps, dict) or set(caps) != set(budget_capacity.WINDOWS):
+        raise ValueError("complete cumulative mission caps required")
+    if any(budget_capacity._pp(v) <= 0 for v in caps.values()):
+        raise ValueError("mission caps must be positive")
     rows = plan["activities"]
     if not isinstance(rows, list) or not rows:
         raise ValueError("empty activity graph")
@@ -132,7 +141,7 @@ def _result(decision, reason, **extra):
 def project(events, plan):
     deps = graph(plan)
     state = {"checkpoint": None, "identity": None, "stopped": False,
-             "activities": {i: {"state": "pending", "claim": None} for i in deps},
+             "activities": {i: {"state": "pending", "claim": None, "attempts": [], "circuit_open": False} for i in deps},
              "failures": [], "invalidated": []}
     for event in events:
         if not event["kind"].startswith(PREFIX):
@@ -153,9 +162,14 @@ def project(events, plan):
             state["stopped"] = True
             continue
         activity = state["activities"][p["activity"]]
-        if op == "reserve":
-            if activity["state"] != "pending":
+        if op in ("reserve", "retry"):
+            expected_state = "pending" if op == "reserve" else "failed"
+            expected_attempt = 1 if op == "reserve" else 2
+            if (activity["state"] != expected_state or activity["circuit_open"]
+                    or p["attempt"] != expected_attempt or p["round"] != 1
+                    or len(activity["attempts"]) != expected_attempt - 1):
                 raise ValueError("non-monotone reservation history")
+            activity["attempts"].append(p)
             activity.update(state="reserved", claim=p)
         elif op == "consume":
             if activity["state"] != "reserved" or p["claim_id"] != activity["claim"]["claim_id"]:
@@ -169,6 +183,10 @@ def project(events, plan):
                 activity["result_manifest"] = p["manifest"]
             if p["verdict"] != "passed":
                 state["failures"].append(p)
+                activity["last_failure"] = p
+                if (activity["claim"]["attempt"] >= 2 or p["verdict"] == "uncertain"
+                        or p.get("failure_kind") in recovery_policy.SECURITY):
+                    activity["circuit_open"] = True
         elif op == "invalidate":
             if activity["state"] != "passed":
                 raise ValueError("invalid proof history")
@@ -230,9 +248,12 @@ class OfflineAuthority:
                     return answer("reject", "idempotency_identity_conflict")
                 if state["identity"] is not None and state["identity"] != identity:
                     return answer("reject", "identity_changed")
-                observation = self.observe(operation, identity, activity)
+                observation = self.observe(operation, deepcopy(identity), activity,
+                                           deepcopy(stable), deepcopy(state["checkpoint"]))
                 if (not isinstance(observation, dict) or observation.get("identity") != identity
-                        or observation.get("source") != "trusted_offline_fixture"):
+                        or observation.get("source") != "trusted_offline_fixture"
+                        or observation.get("request_digest") != digest(stable)
+                        or observation.get("checkpoint_digest") != digest(state["checkpoint"])):
                     return answer("defer", "verified_identity_unavailable")
                 now = self.clock()
                 checked = providers._aware(observation.get("checked_at"))
@@ -273,7 +294,14 @@ class OfflineAuthority:
                         if observation.get("quiescent") is not True:
                             return answer("defer", "process_not_quiescent")
                         verify_manifest(self.root, manifest)
-                    return record("recorded", "result_preserved", {"request_digest": digest(stable)})
+                    details = {"request_digest": digest(stable)}
+                    if verdict == "failed":
+                        kind = observation.get("failure_kind")
+                        details["failure_kind"] = kind if isinstance(kind, str) and kind in recovery_policy.KINDS else "unknown"
+                        details["effect"] = observation.get("effect") if observation.get("effect") in ("not_started", "none_proven") else "uncertain"
+                        if details["failure_kind"] in recovery_policy.SECURITY:
+                            details["effect"] = "uncertain"
+                    return record("recorded", "result_preserved", details)
                 if operation == "invalidate":
                     if old or entry["state"] != "passed":
                         return answer("defer", "invalidation_not_applicable")
@@ -309,7 +337,7 @@ class OfflineAuthority:
                 terminal = {e["payload"].get("claim_id") for e in events
                             if e["kind"] == PREFIX + "finish"}
                 for event in events:
-                    if event["kind"] != PREFIX + "reserve":
+                    if event["kind"] not in CLAIM_KINDS:
                         continue
                     claim = event["payload"]
                     if claim["claim_id"] in terminal or claim["mission_id"] == plan["mission_id"]:
@@ -333,7 +361,7 @@ class OfflineAuthority:
                         or (hold["provider"], hold["account_id"]) != (identity["provider"], identity["account_id"])):
                     return answer("defer", "capacity_hold_not_bound")
                 for e in events:
-                    if (e["kind"] == PREFIX + "reserve" and e["payload"].get("reservation_id") == reservation_id
+                    if (e["kind"] in CLAIM_KINDS and e["payload"].get("reservation_id") == reservation_id
                             and e["payload"].get("claim_id") != (entry["claim"] or {}).get("claim_id")):
                         return answer("defer", "capacity_hold_already_bound")
                 holds = [h for eid, h in active_holds.items() if eid != reservation_event]
@@ -342,23 +370,54 @@ class OfflineAuthority:
                         or capacity["resets"] != hold["windows"]
                         or (capacity["provider"], capacity["account_id"]) != (hold["provider"], hold["account_id"])):
                     return answer("defer", "capacity_no_longer_eligible")
-                if operation == "reserve":
+                # A mission cap counts every allocation, including reconciled
+                # holds. It cannot be reset by a window renewal or new key.
+                allocated = {kind: Decimal(0) for kind in budget_capacity.WINDOWS}
+                for event in events:
+                    if event["kind"] != budget_capacity.EVENT or event["payload"].get("mission_digest") != plan["mission_digest"]:
+                        continue
+                    amounts = budget_capacity._plan(event["payload"]["plan"])
+                    for kind in allocated:
+                        allocated[kind] += sum(amounts[kind].values())
+                if any(allocated[k] > budget_capacity._pp(plan["budget_cap_pp"][k]) for k in allocated):
+                    return answer("defer", "cumulative_mission_cap_exceeded")
+                if operation in ("reserve", "retry"):
                     if old:
                         if entry["state"] == "reserved" and entry["claim"]["claim_id"] == old["payload"]["claim_id"]:
                             return answer("resume", "same_unconsumed_reservation",
                                           claim_id=entry["claim"]["claim_id"])
                         return answer("defer", "reservation_already_consumed_or_terminal")
-                    if entry["state"] != "pending":
-                        return answer("defer", "activity_not_pending")
+                    expected = "pending" if operation == "reserve" else "failed"
+                    if entry["state"] != expected or entry["circuit_open"]:
+                        return answer("defer", "activity_not_eligible_or_circuit_open")
+                    attempt = 1
+                    if operation == "retry":
+                        failure = entry["last_failure"]
+                        if (len(entry["attempts"]) != 1 or failure.get("failure_kind") not in
+                                recovery_policy.RECOVERABLE | {"test_failed"}
+                                or failure.get("effect") not in ("not_started", "none_proven")
+                                or observation.get("recovery_verified") is not True
+                                or observation.get("quiescent") is not True):
+                            return answer("defer", "causal_retry_not_verified")
+                        if ("budget:reserve:" + entry["claim"]["reservation_id"]) in active_holds:
+                            return answer("defer", "previous_budget_not_reconciled")
+                        verify_manifest(self.root, failure["manifest"])
+                        verify_manifest(self.root, manifest)
+                        if not set(manifest.values()).isdisjoint(failure["manifest"].values()):
+                            return answer("defer", "repair_must_be_new_evidence")
+                        attempt = 2
                     claim = digest({"event_id": event_id, "identity": identity, "plan": digest(plan), "activity": activity})
                     result, spec = record("admit", "synthetic_claim_reserved",
-                                          {"claim_id": claim, "attempt": 1, "round": 1,
+                                          {"claim_id": claim, "attempt": attempt, "round": 1,
                                            "request_digest": digest(stable)})
                     return {**result, "claim_id": claim}, spec
                 if old or entry["state"] != "reserved":
                     return answer("defer", "start_already_consumed_or_not_reserved")
                 if claim_id != entry["claim"]["claim_id"] or reservation_id != entry["claim"]["reservation_id"]:
                     return answer("reject", "claim_identity_mismatch")
+                if entry["claim"]["attempt"] == 2:
+                    verify_manifest(self.root, entry["claim"]["manifest"])
+                    verify_manifest(self.root, entry["last_failure"]["manifest"])
                 return record("start_recorded", "synthetic_single_use_start",
                               {"request_digest": digest(stable)})
 

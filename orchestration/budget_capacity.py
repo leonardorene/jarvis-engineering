@@ -193,7 +193,7 @@ def reconcile(journal, reservation_id, request_id, observe, clock=None):
         hold = current.get(rid)
         if hold is None:
             return defer("reservation_not_active")
-        claims = [e for e in events if e["kind"] == "ec:reserve"
+        claims = [e for e in events if e["kind"] in ("ec:reserve", "ec:retry")
                   and e["payload"].get("reservation_id") == reservation_id]
         if len(claims) > 1:
             return defer("ambiguous_reservation_binding")
