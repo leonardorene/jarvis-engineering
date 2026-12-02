@@ -26,7 +26,7 @@ IDENTITY = {"repository", "host", "checkout_id", "worktree", "owner",
             "generation", "revision", "scope", "provider", "account_id"}
 PREFIX = "ec:"
 MAX_ARTIFACT = 1_048_576
-OPS = {"publish", "reserve", "retry", "consume", "finish", "stop", "uncertain", "invalidate"}
+OPS = {"publish", "reserve", "retry", "consume", "pause", "resume", "continue", "finish", "stop", "uncertain", "invalidate"}
 CLAIM_KINDS = {"ec:reserve", "ec:retry"}
 
 
@@ -156,7 +156,7 @@ def _result(decision, reason, **extra):
 def project(events, plan):
     deps = graph(plan)
     state = {"checkpoint": None, "identity": None, "stopped": False,
-             "activities": {i: {"state": "pending", "claim": None, "attempts": [], "circuit_open": False} for i in deps},
+             "activities": {i: {"state": "pending", "claim": None, "attempts": [], "circuit_open": False, "continuations": []} for i in deps},
              "failures": [], "invalidated": []}
     for event in events:
         if not event["kind"].startswith(PREFIX):
@@ -189,6 +189,18 @@ def project(events, plan):
         elif op == "consume":
             if activity["state"] != "reserved" or p["claim_id"] != activity["claim"]["claim_id"]:
                 raise ValueError("invalid start history")
+            activity["state"] = "running"
+        elif op == "pause":
+            if activity["state"] != "running" or p["claim_id"] != activity["claim"]["claim_id"]:
+                raise ValueError("invalid pause history")
+            activity["state"] = "paused"
+            activity["last_pause"] = {**p, "event_digest": event["digest"]}
+        elif op == "continue":
+            if (activity["state"] != "paused" or p["claim_id"] != activity["claim"]["claim_id"]
+                    or p["boundary_digest"] != activity["last_pause"]["event_digest"]
+                    or p["boundary_digest"] in activity["continuations"]):
+                raise ValueError("invalid continuation history")
+            activity["continuations"].append(p["boundary_digest"])
             activity["state"] = "running"
         elif op in ("finish", "uncertain"):
             if activity["state"] != "running" or p["claim_id"] != activity["claim"]["claim_id"]:
@@ -229,7 +241,7 @@ class OfflineAuthority:
         self.clock = clock or (lambda: datetime.now(timezone.utc))
 
     def apply(self, plan, operation, request_id, identity, activity=None,
-              manifest=None, reservation_id=None, claim_id=None, verdict=None):
+              manifest=None, reservation_id=None, claim_id=None, verdict=None, boundary_digest=None):
         """Serialize all decisions with stop, invalidation and durable start.
 
         The callback is evaluated on the current operation under the lock.
@@ -247,7 +259,7 @@ class OfflineAuthority:
             stable = {"mission_id": plan["mission_id"], "plan_digest": digest(plan),
                       "operation": operation, "identity": identity, "activity": activity,
                       "manifest": manifest, "reservation_id": reservation_id,
-                      "claim_id": claim_id, "verdict": verdict}
+                      "claim_id": claim_id, "verdict": verdict, "boundary_digest": boundary_digest}
             event_id = PREFIX + plan["mission_id"] + ":" + request_id
 
             def decide(events):
@@ -299,6 +311,18 @@ class OfflineAuthority:
                     return answer("defer", "checkpoint_not_published")
                 verify_manifest(self.root, state["checkpoint"])
                 entry = state["activities"][activity]
+                if operation == "pause":
+                    if old:
+                        return answer("defer", "pause_already_recorded")
+                    if (entry["state"] != "running" or claim_id != entry["claim"]["claim_id"]):
+                        return answer("reject", "pause_not_bound_to_running_claim")
+                    if (observation.get("quiescent") is not True
+                            or observation.get("boundary_verified") is not True
+                            or observation.get("effect_reconciled") is not True):
+                        return answer("defer", "safe_continuation_boundary_unverified")
+                    verify_manifest(self.root, manifest)
+                    return record("paused", "same_attempt_checkpoint_published",
+                                  {"request_digest": digest(stable)})
                 if operation in ("finish", "uncertain"):
                     if old:
                         return answer("defer", "result_already_recorded")
@@ -374,7 +398,7 @@ class OfflineAuthority:
                 # Serialize active claims on this account; external work remains
                 # an integration gate. Reservations are never released here.
                 for other in state["activities"].values():
-                    if other is not entry and (other["state"] in ("reserved", "running", "uncertain")
+                    if other is not entry and (other["state"] in ("reserved", "running", "paused", "uncertain")
                                                or (other["state"] == "failed" and other["last_failure"].get("effect") == "uncertain")):
                         return answer("defer", "another_activity_holds_claim")
                 # Other missions share the journal. Default to one active
@@ -415,7 +439,10 @@ class OfflineAuthority:
                             and e["payload"].get("claim_id") != (entry["claim"] or {}).get("claim_id")):
                         return answer("defer", "capacity_hold_already_bound")
                 holds = [h for eid, h in active_holds.items() if eid != reservation_event]
-                capacity = budget_capacity.evaluate(observation.get("provider_record"), hold["plan"], holds, now)
+                current_plan = budget_capacity.remaining_work(hold, observation.get("provider_record"))
+                if current_plan is None:
+                    return answer("defer", "original_budget_consumed_or_window_changed")
+                capacity = budget_capacity.evaluate(observation.get("provider_record"), current_plan, holds, now)
                 if (capacity["decision"] != "capacity_candidate"
                         or capacity["resets"] != hold["windows"]
                         or (capacity["provider"], capacity["account_id"]) != (hold["provider"], hold["account_id"])):
@@ -461,6 +488,25 @@ class OfflineAuthority:
                                           {"claim_id": claim, "attempt": attempt, "round": 1,
                                            "request_digest": digest(stable)})
                     return {**result, "claim_id": claim}, spec
+                if operation in ("resume", "continue"):
+                    if (entry["state"] != "paused" or claim_id != entry["claim"]["claim_id"]
+                            or reservation_id != entry["claim"]["reservation_id"]):
+                        return answer("defer", "no_current_paused_claim")
+                    pause = entry["last_pause"]
+                    if boundary_digest != pause["event_digest"] or boundary_digest in entry["continuations"]:
+                        return answer("reject", "continuation_boundary_mismatch")
+                    verify_manifest(self.root, pause["manifest"])
+                    if (observation.get("quiescent") is not True
+                            or observation.get("boundary_verified") is not True
+                            or observation.get("effect_reconciled") is not True):
+                        return answer("defer", "continuation_boundary_not_current")
+                    if operation == "resume":
+                        return answer("resume", "same_attempt_continuation_candidate",
+                                      claim_id=claim_id, boundary_digest=boundary_digest)
+                    if old:
+                        return answer("defer", "continuation_already_consumed")
+                    return record("start_recorded", "synthetic_single_use_continuation",
+                                  {"request_digest": digest(stable)})
                 if old or entry["state"] != "reserved":
                     return answer("defer", "start_already_consumed_or_not_reserved")
                 if claim_id != entry["claim"]["claim_id"] or reservation_id != entry["claim"]["reservation_id"]:

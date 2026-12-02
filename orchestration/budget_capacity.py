@@ -19,7 +19,7 @@ FIELDS = {"work_pp", "latency_pp", "closeout_pp"}
 EVENT = "budget.reservation.created"
 RELEASE = "budget.reservation.reconciled"
 HOLD_FIELDS = {"mission_digest", "provider", "account_id", "windows", "plan",
-               "sampled_at", "source_ref"}
+               "sampled_at", "source_ref", "baseline_usage"}
 
 
 def _text(value):
@@ -113,6 +113,10 @@ def evaluate(record, request, holds=(), now=None):
                     or not _text(hold["source_ref"]) or providers._aware(hold["sampled_at"]) is None):
                 raise ValueError("reservation identity malformed")
             previous = _plan(hold["plan"])
+            if not isinstance(hold["baseline_usage"], dict) or set(hold["baseline_usage"]) != set(WINDOWS):
+                raise ValueError("reservation baseline missing")
+            for value in hold["baseline_usage"].values():
+                _pp(value)
             if not isinstance(hold["windows"], dict) or set(hold["windows"]) != set(WINDOWS):
                 raise ValueError("reservation window identity malformed")
             previous_resets = {kind: _iso(hold["windows"][kind]) for kind in WINDOWS}
@@ -144,6 +148,33 @@ def evaluate(record, request, holds=(), now=None):
                     provider=provider, account_id=account, resets=resets, windows=details)
     except (ValueError, TypeError, KeyError, AttributeError, OverflowError) as exc:
         return _out("defer", "invalid_or_unverified_capacity", detail=str(exc))
+
+
+def remaining_work(hold, record):
+    """Conservative per-window work left; shared account delta is not agent attribution.
+
+    No reset or negative delta replenishes the original allocation. This is a
+    bound on safe admission, not a statement of measured agent consumption.
+    """
+    try:
+        baseline = hold["baseline_usage"]
+        if set(baseline) != set(WINDOWS):
+            return None
+        used = providers.native_percent_usage(record)
+        resets = {w["kind"]: _iso(w["resets_at"]) for w in record["budget"]["windows"]}
+        if resets != hold["windows"]:
+            return None
+        amounts = _plan(hold["plan"])
+        remaining = {}
+        for kind in WINDOWS:
+            delta = _pp(used[kind]) - _pp(baseline[kind])
+            if delta < 0 or delta >= amounts[kind]["work_pp"]:
+                return None
+            remaining[kind] = {**hold["plan"][kind],
+                               "work_pp": float(amounts[kind]["work_pp"] - delta)}
+        return remaining
+    except (ValueError, TypeError, KeyError, AttributeError, OverflowError):
+        return None
 
 
 def active_holds(events):
@@ -262,7 +293,8 @@ def reserve(journal, reservation_id, mission_digest, record, request, now=None):
         payload = {"mission_digest": mission_digest, "provider": decision["provider"],
                    "account_id": decision["account_id"], "windows": decision["resets"],
                    "plan": request, "sampled_at": record["budget"]["sampled_at"],
-                   "source_ref": record["budget"]["source_ref"]}
+                   "source_ref": record["budget"]["source_ref"],
+                   "baseline_usage": providers.native_percent_usage(record)}
         entry = journal.append(event_id=event_id, kind=EVENT, payload=payload,
                                expected_tip=events[-1]["digest"])
         return _out("held", "logical_reservation_recorded", record=entry["event"])

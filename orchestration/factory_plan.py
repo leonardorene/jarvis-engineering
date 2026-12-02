@@ -65,7 +65,7 @@ def next_actions(events, plan):
     """Read-only suggestions, never admission. A blocked branch does not mask independent work."""
     state, deps = project(events, plan), graph(plan)
     ready, blocked = [], {}
-    active = any(a["state"] in ("reserved", "running", "uncertain")
+    active = any(a["state"] in ("reserved", "running", "paused", "uncertain")
                  or (a["state"] == "failed" and a.get("last_failure", {}).get("effect") == "uncertain")
                  for a in state["activities"].values())
     for aid, activity in sorted(state["activities"].items()):

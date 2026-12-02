@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from budget_capacity import evaluate, reserve, reconcile, _hold_digest, active_holds, EVENT
+from budget_capacity import evaluate, reserve, reconcile, _hold_digest, active_holds, remaining_work, EVENT
 from continuity_journal import ContinuityJournal
 from test_native_budget import rec, NOW, CHECKED, ISO
 import providers
@@ -130,6 +130,17 @@ class CapacityTests(unittest.TestCase):
         out = self.hold("after-reset", r)
         self.assertEqual(out["reason"], "unreconciled_reservation_across_reset")
         self.assertEqual(len(self.journal.read()), 2)
+
+    def test_original_work_remaining_does_not_reset_or_infer_attribution(self):
+        self.assertEqual(self.hold(p=plan(3))["decision"], "held")
+        hold = active_holds(self.journal.read())["budget:reserve:first"]
+        current = record()
+        current["quota"]["used_percent"] = current["budget"]["windows"][0]["used_percent"] = 12
+        self.assertEqual(remaining_work(hold, current)["five_hour"]["work_pp"], 1)
+        current["quota"]["used_percent"] = current["budget"]["windows"][0]["used_percent"] = 13
+        self.assertIsNone(remaining_work(hold, current))
+        current["quota"]["used_percent"] = current["budget"]["windows"][0]["used_percent"] = 9
+        self.assertIsNone(remaining_work(hold, current))
 
     def test_duplicate_id_does_not_increase_capacity(self):
         self.assertEqual(self.hold()["decision"], "held")

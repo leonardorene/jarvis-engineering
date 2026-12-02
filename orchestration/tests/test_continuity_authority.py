@@ -34,7 +34,8 @@ class AuthorityTests(unittest.TestCase):
         self.flags = dict(ownership_verified=True, isolation_verified=True,
                           resources_ready=True, authorization_verified=True,
                           result_verified=True, quiescent=True, invalidation_verified=True,
-                          recovery_verified=True, failure_kind="test_failed", effect="none_proven")
+                          recovery_verified=True, failure_kind="test_failed", effect="none_proven",
+                          boundary_verified=True, effect_reconciled=True)
         self.authority = OfflineAuthority(self.journal, self.root, self.observe, lambda: NOW)
         self.checkpoint = self.artifact("checkpoint.txt", "initial")
         self.proof = self.artifact("result.txt", "fixture result")
@@ -281,6 +282,42 @@ class AuthorityTests(unittest.TestCase):
                                  budget_plan(), NOW)["decision"], "held")
         (self.root / "review.json").write_text("changed")
         self.assertEqual(self.call("reserve", "claim-b", activity="b", reservation_id="r2")["decision"], "reject")
+
+    def pause(self):
+        claim = self.claim()
+        self.assertEqual(self.consume(claim)["decision"], "start_recorded")
+        manifest = self.artifact("pause.json", "safe boundary")
+        result = self.call("pause", "pause", activity="a", claim_id=claim, manifest=manifest)
+        self.assertEqual(result["decision"], "paused", result)
+        return claim, result["event_digest"]
+
+    def test_same_attempt_resume_and_continuation_consumed_once(self):
+        claim, boundary = self.pause()
+        args = dict(activity="a", claim_id=claim, reservation_id="r1", boundary_digest=boundary)
+        self.assertEqual(self.call("resume", "observe-resume", **args)["decision"], "resume")
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda i: self.call("continue", "continue-"+str(i), **args), range(8)))
+        self.assertEqual(sum(r["decision"] == "start_recorded" for r in results), 1, results)
+        state = project(self.journal.read(), self.plan)["activities"]["a"]
+        self.assertEqual(len(state["attempts"]), 1)
+        self.assertEqual(state["continuations"], [boundary])
+        self.assertEqual(self.call("continue", "other", **args)["decision"], "defer")
+
+    def test_continuation_does_not_replenish_budget(self):
+        claim, boundary = self.pause()
+        self.record["quota"]["used_percent"] = self.record["budget"]["windows"][0]["used_percent"] = 11
+        result = self.call("continue", "resume", activity="a", claim_id=claim,
+                           reservation_id="r1", boundary_digest=boundary)
+        self.assertEqual(result["reason"], "original_budget_consumed_or_window_changed")
+
+    def test_continuation_revalidates_artifacts_and_stop(self):
+        claim, boundary = self.pause()
+        (self.root / "pause.json").write_text("changed")
+        args = dict(activity="a", claim_id=claim, reservation_id="r1", boundary_digest=boundary)
+        self.assertEqual(self.call("continue", "changed", **args)["decision"], "reject")
+        (self.root / "pause.json").write_text("safe boundary")
+        self.assertEqual(self.call("stop", "stop")["decision"], "stopped")
+        self.assertEqual(self.call("continue", "stopped", **args)["decision"], "defer")
 
     def test_plan_change_and_cycle_rejected(self):
         changed = copy.deepcopy(self.plan)
