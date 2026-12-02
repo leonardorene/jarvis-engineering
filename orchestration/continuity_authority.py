@@ -65,7 +65,7 @@ def graph(plan):
     """Validate an immutable activity DAG; do not accept caller snapshots."""
     if not isinstance(plan, dict) or set(plan) != {"mission_id", "mission_digest", "activities", "budget_cap_pp", "resource_requirements", "quality_requirements", "environment"}:
         raise ValueError("invalid plan")
-    if not ident(plan["mission_id"]) or not sha(plan["mission_digest"]):
+    if not ident(plan["mission_id"]) or not (isinstance(plan["mission_digest"], str) and re.fullmatch(r"sha256:[a-f0-9]{64}", plan["mission_digest"])):
         raise ValueError("invalid mission identity")
     caps = plan["budget_cap_pp"]
     if not isinstance(caps, dict) or set(caps) != set(budget_capacity.WINDOWS):

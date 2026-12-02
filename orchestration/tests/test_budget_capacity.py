@@ -13,7 +13,7 @@ from test_native_budget import rec, NOW, CHECKED, ISO
 import providers
 
 ROOT = Path(__file__).resolve().parents[1]
-DIGEST = "a" * 64
+DIGEST = "sha256:" + "a" * 64
 
 
 def record(weekly=88, short=10):
@@ -171,7 +171,7 @@ from datetime import datetime
 from continuity_journal import ContinuityJournal
 from budget_capacity import reserve
 record, plan, now = json.loads(sys.argv[3])
-result = reserve(ContinuityJournal(sys.argv[1]), sys.argv[2], 'a'*64, record, plan, datetime.fromisoformat(now))
+result = reserve(ContinuityJournal(sys.argv[1]), sys.argv[2], 'sha256:'+'a'*64, record, plan, datetime.fromisoformat(now))
 print(json.dumps(result))
 """
         input_data = json.dumps([record(), plan(), NOW.isoformat()])

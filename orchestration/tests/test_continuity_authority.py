@@ -20,7 +20,7 @@ class AuthorityTests(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.journal = ContinuityJournal(self.root)
         self.journal.initialize()
-        self.plan = {"mission_id": "m1", "mission_digest": "a" * 64, "budget_cap_pp": {"five_hour": 12, "weekly": 12},
+        self.plan = {"mission_id": "m1", "mission_digest": "sha256:" + "a" * 64, "budget_cap_pp": {"five_hour": 12, "weekly": 12},
                      "activities": [{"id": "a", "depends_on": []},
                                     {"id": "b", "depends_on": ["a"]},
                                     {"id": "c", "depends_on": []}]}
@@ -184,9 +184,9 @@ class AuthorityTests(unittest.TestCase):
 
     def test_second_mission_cannot_claim_shared_account(self):
         self.claim()
-        plan2 = {**self.plan, "mission_id": "m2", "mission_digest": "c" * 64,
+        plan2 = {**self.plan, "mission_id": "m2", "mission_digest": "sha256:" + "c" * 64,
                  "activities": [{"id": "a", "depends_on": []}],
-                 "resource_requirements": {**self.plan["resource_requirements"], "mission_digest": "c" * 64},
+                 "resource_requirements": {**self.plan["resource_requirements"], "mission_digest": "sha256:" + "c" * 64},
                  "quality_requirements": {"a": self.plan["quality_requirements"]["a"]}}
         original_observe = self.authority.observe
         def observe(*args):

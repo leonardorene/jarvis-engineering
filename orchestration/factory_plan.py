@@ -5,7 +5,7 @@ provide the mapping, resources, independent evidence requirements and caps.
 """
 from copy import deepcopy
 from continuity_authority import graph, project
-from providers import mission_digest, norm_scope
+from providers import mission_digest
 from validate import validate
 
 

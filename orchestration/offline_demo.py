@@ -193,10 +193,15 @@ def run():
                        "review": {"reviewer": "synthetic-reviewer", "status": "passed", "revision": REVISION,
                                   "environment": "offline-fixture", "checked_at": CHECKED, "valid_until": UNTIL,
                                   "manifest": review_manifest}}
-            # Missing acceptance is denied even if an executor declares success.
+            complete_quality = quality
+            quality = None
             denied = authority.apply(plan, "finish", "bad-result", identity, activity="test", claim_id=claim["claim_id"],
                                      verdict="passed", manifest=run_manifest)
-            step("quality-integrated finish", denied["decision"] == "recorded")
+            step("missing quality cannot accept", denied["decision"] == "defer")
+            quality = complete_quality
+            accepted = authority.apply(plan, "finish", "good-result", identity, activity="test", claim_id=claim["claim_id"],
+                                       verdict="passed", manifest=run_manifest)
+            step("quality-integrated finish", accepted["decision"] == "recorded")
             step("journal-derived acceptance", project(journal.read(), plan)["activities"]["test"]["state"] == "passed")
             def reconciled(rid, hold):
                 sample = copy.deepcopy(record)

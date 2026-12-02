@@ -109,7 +109,7 @@ def evaluate(record, request, holds=(), now=None):
                 raise ValueError("reservation history malformed")
             if (hold["provider"] not in ("codex", "claude") or not _text(hold["account_id"])
                     or not isinstance(hold["mission_digest"], str)
-                    or not re.fullmatch(r"[0-9a-f]{64}", hold["mission_digest"])
+                    or not re.fullmatch(r"sha256:[0-9a-f]{64}", hold["mission_digest"])
                     or not _text(hold["source_ref"]) or providers._aware(hold["sampled_at"]) is None):
                 raise ValueError("reservation identity malformed")
             previous = _plan(hold["plan"])
@@ -248,7 +248,7 @@ def reserve(journal, reservation_id, mission_digest, record, request, now=None):
     Release requires a separate verified reconciliation transaction.
     """
     if (not isinstance(reservation_id, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,128}", reservation_id)
-            or not isinstance(mission_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", mission_digest)):
+            or not isinstance(mission_digest, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", mission_digest)):
         return _out("defer", "reservation_identity_invalid")
     event_id = "budget:reserve:" + reservation_id
     try:

@@ -16,9 +16,9 @@ class ResourceTests(unittest.TestCase):
     def setUp(self):
         self.resource = {"id": "db", "kind": "database", "target": "fixture:db-new",
                          "owner": "mission-1", "generation": 1}
-        self.plan = {"mission_digest": "a"*64, "resources": [self.resource],
+        self.plan = {"mission_digest": "sha256:" + "a"*64, "resources": [self.resource],
                      "dependencies": ["postgres"], "volumes": [{"id": "disk", "peak_bytes": 7, "floor_bytes": 10}]}
-        self.obs = {"source": "trusted_offline_fixture", "mission_digest": "a"*64,
+        self.obs = {"source": "trusted_offline_fixture", "mission_digest": "sha256:" + "a"*64,
                     "checked_at": "2026-11-29T19:15:00Z", "valid_until": "2026-11-29T19:30:00Z",
                     "resources": [{**self.resource, "exclusive_verified": True, "state": "ready"}],
                     "dependencies": [{"id": "postgres", "status": "PASS"}],

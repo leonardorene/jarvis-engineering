@@ -23,7 +23,7 @@ def _id(v):
 
 
 def _digest(v):
-    return isinstance(v, str) and re.fullmatch(r"[0-9a-f]{64}", v) is not None
+    return isinstance(v, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", v) is not None
 
 
 def _bytes(v):
