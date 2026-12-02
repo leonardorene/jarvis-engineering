@@ -59,7 +59,7 @@ class HandoffTests(unittest.TestCase):
                    "blockers":[],"next_activity":"review"}
     def check(self,**changes):
         return prepare({**self.item,**changes},self.root,expected_mission="mission",expected_plan="a"*64,
-                       expected_claim="b"*64,expected_revision="c"*40")
+                       expected_claim="b"*64,expected_revision="c"*40)
     def test_index_only_and_identity(self):
         r=self.check()
         self.assertEqual(r["status"],"INDEX_READY")
