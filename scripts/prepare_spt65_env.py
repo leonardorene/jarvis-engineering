@@ -8,7 +8,8 @@ import re
 import secrets
 import stat
 
-IMAGE = re.compile(r"(?:docker\.io/library/)?(?:postgres:16-alpine|node:20(?:-[a-z0-9.-]+)?)@sha256:[a-f0-9]{64}")
+POSTGRES_IMAGE = re.compile(r"(?:docker\.io/library/)?postgres(?::16-alpine)?@sha256:[a-f0-9]{64}")
+NODE_IMAGE = re.compile(r"(?:docker\.io/library/)?node:20(?:-[a-z0-9.-]+)?@sha256:[a-f0-9]{64}")
 SAFE_PATH = re.compile(r"/[A-Za-z0-9_./-]+")
 FORBIDDEN = (".env", ".agents", ".specify", "specs", "push-to-github.sh")
 
@@ -21,8 +22,8 @@ def render(source, postgres_image, node_image):
     # Operator must separately verify export provenance and nested secrets.
     if any((p/name).exists() or (p/name).is_symlink() for name in FORBIDDEN):
         raise ValueError("source contains excluded root artifacts")
-    for value, expected in ((postgres_image,"postgres:16-alpine"),(node_image,"node:20")):
-        if not isinstance(value,str) or not IMAGE.fullmatch(value) or not value.removeprefix("docker.io/library/").startswith(expected):
+    for value, pattern in ((postgres_image,POSTGRES_IMAGE),(node_image,NODE_IMAGE)):
+        if not isinstance(value,str) or not pattern.fullmatch(value):
             raise ValueError("pinned image reference required")
     suffix=secrets.token_hex(8)
     project="spt65-pilot-"+suffix

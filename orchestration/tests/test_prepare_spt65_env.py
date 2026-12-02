@@ -44,3 +44,13 @@ class Spt65EnvTests(unittest.TestCase):
         self.source.chmod(0o700)
         with self.assertRaises(ValueError):
             m.prepare(str(self.source/"pilot.env"),str(self.source),self.pg,self.node)
+
+    def test_observed_digest_only_postgres_and_node_arm64_reference(self):
+        pg="postgres@sha256:20edbde7749f822887a1a022ad526fde0a47d6b2be9a8364433605cf65099416"
+        node="node:20-alpine@sha256:d63c387675b0ec5d7ef0c15b03691ac9f82803a8b30c87de3ce8a16960831cbc"
+        values=m.render(str(self.source),pg,node)
+        self.assertEqual(values["PILOT_POSTGRES_IMAGE"],pg)
+        self.assertEqual(values["PILOT_NODE_IMAGE"],node)
+        for bad in ("postgres:15@sha256:"+"a"*64,"node:200@sha256:"+"a"*64):
+            with self.assertRaises(ValueError):
+                m.render(str(self.source),bad,node)

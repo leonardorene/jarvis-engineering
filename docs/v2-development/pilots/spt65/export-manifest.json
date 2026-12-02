@@ -1,0 +1,2042 @@
+{
+  "schema": 1,
+  "source_repository": "leonardorene/sinali-core--service",
+  "source_commit": "477ea0fec5b1f065c34f04452aa5622b9325e0dc",
+  "source_tree": "0b7ccd674272abc93dcceb1082f73eb1be9041bb",
+  "files": [
+    {
+      "path": "app.js",
+      "mode": "100644",
+      "git_blob": "ac98941853cf91cf7aa11811bc2a90ec66d870a2",
+      "size": 2446
+    },
+    {
+      "path": "db/migrations/20260417_001_schema_consistency.js",
+      "mode": "100644",
+      "git_blob": "9d68fe22a871a4e7036ab819d8992b4c53d7fce7",
+      "size": 11388
+    },
+    {
+      "path": "db/migrations/20260418_002_chime_attendees_conflict_index.js",
+      "mode": "100644",
+      "git_blob": "3ce73162ad71bcc6007a6f97a78db1d941428154",
+      "size": 618
+    },
+    {
+      "path": "db/migrations/20260418_003_direct_messaging.js",
+      "mode": "100644",
+      "git_blob": "6bc09618d03ad8bf2cb05858711f00299df17f42",
+      "size": 2280
+    },
+    {
+      "path": "db/migrations/20260418_003_session_auth_hardening.js",
+      "mode": "100644",
+      "git_blob": "99a020dcae799ec0d42cfa19e6c02aef7ab8ea8b",
+      "size": 2013
+    },
+    {
+      "path": "db/migrations/20260418_004_user_device_tokens.js",
+      "mode": "100644",
+      "git_blob": "5654264d879b414831acdeb31d6bcc7ea8d61295",
+      "size": 1443
+    },
+    {
+      "path": "db/migrations/20260418_005_teacher_ratings.js",
+      "mode": "100644",
+      "git_blob": "104dd99a37a8770df328c7ba9db182c454a40aae",
+      "size": 1041
+    },
+    {
+      "path": "db/migrations/20260418_006_live_class_attendance_tracking.js",
+      "mode": "100644",
+      "git_blob": "310b9d5477c447745a740c2b8ca78b32cb3780e1",
+      "size": 1496
+    },
+    {
+      "path": "db/migrations/20260419_007_teacher_payout_onboarding.js",
+      "mode": "100644",
+      "git_blob": "492b6d3bbdd6378afb043b01bf47b952b108cbca",
+      "size": 828
+    },
+    {
+      "path": "db/migrations/20260419_008_booking_slot_concurrency_guard.js",
+      "mode": "100644",
+      "git_blob": "c3da9ae3964be147f787405d2208f35ea469540a",
+      "size": 411
+    },
+    {
+      "path": "db/migrations/20260419_009_time_slot_uniqueness.js",
+      "mode": "100644",
+      "git_blob": "1cf947b1ae0ad07921accac6f2e0f3b521a9052d",
+      "size": 920
+    },
+    {
+      "path": "db/migrations/20260419_010_subscription_billing_state.js",
+      "mode": "100644",
+      "git_blob": "a1a44a1d59f16d1df857c71f90956bbb4273e8b8",
+      "size": 1143
+    },
+    {
+      "path": "db/migrations/20260420_011_booking_slot_reuse_after_cancellation.js",
+      "mode": "100644",
+      "git_blob": "b6330573dfe8c24a289dbc317cb9c5d013a3406c",
+      "size": 969
+    },
+    {
+      "path": "db/migrations/20260420_012_subscription_payment_intent.js",
+      "mode": "100644",
+      "git_blob": "1f8e5cd00b36bee19426ef4ea1f7fc8222f36a53",
+      "size": 560
+    },
+    {
+      "path": "db/migrations/20260427_013_single_booking_payment_gate.js",
+      "mode": "100644",
+      "git_blob": "04f9e9e9d04580068b56d060f6ab61307870548b",
+      "size": 478
+    },
+    {
+      "path": "db/migrations/20260428_014_user_location_fields.js",
+      "mode": "100644",
+      "git_blob": "e4eab149b6614a8376213597b631576dac82d926",
+      "size": 1560
+    },
+    {
+      "path": "db/migrations/20260501_015_booking_teacher_feedback.js",
+      "mode": "100644",
+      "git_blob": "b4c3e697cc836de3220e4da5fd7c0623f94eef1c",
+      "size": 356
+    },
+    {
+      "path": "db/migrations/20260502_016_teacher_hourly_rate_metadata.js",
+      "mode": "100644",
+      "git_blob": "048f77d571beb0ac95c4b1533d0571d762a73dd7",
+      "size": 882
+    },
+    {
+      "path": "db/migrations/20260518_017_student_credit_purchases.js",
+      "mode": "100644",
+      "git_blob": "8dd1df3c00ce1dbbf61c4355be9e7a57500e0f16",
+      "size": 1146
+    },
+    {
+      "path": "db/migrations/20260518_018_stripe_customer_on_user.js",
+      "mode": "100644",
+      "git_blob": "6e9c419a813f7c6170d149051a9de70085ad277e",
+      "size": 1276
+    },
+    {
+      "path": "db/migrations/20260518_019_subscription_cycle_fields.js",
+      "mode": "100644",
+      "git_blob": "3e3543b8974cbb5debe2503a247cf75e98bdaa8c",
+      "size": 1698
+    },
+    {
+      "path": "db/migrations/20260518_020_subscription_credits_table.js",
+      "mode": "100644",
+      "git_blob": "b070c4b65950f8a7a747f80c6e9d478e3235be77",
+      "size": 1621
+    },
+    {
+      "path": "db/migrations/20260521_021_tutor_tags.js",
+      "mode": "100644",
+      "git_blob": "78edb802523aec82c30842bbe591b748818fbd01",
+      "size": 4615
+    },
+    {
+      "path": "db/migrations/20260522_022_hourly_rate_to_minor_units.js",
+      "mode": "100644",
+      "git_blob": "cba24aab47b1372f95b3bfb3b1f047776d964cf9",
+      "size": 1519
+    },
+    {
+      "path": "db/migrations/20260522_023_booking_missed_status.js",
+      "mode": "100644",
+      "git_blob": "7de627413edff31ebad9821292af015133f8c933",
+      "size": 1430
+    },
+    {
+      "path": "db/migrations/20260525_024_sessions_missing_columns.js",
+      "mode": "100644",
+      "git_blob": "f318a2f7b9e7834cf88cc7e45c4f6c92a54f1959",
+      "size": 816
+    },
+    {
+      "path": "db/migrations/20260527_025_booking_target_language.js",
+      "mode": "100644",
+      "git_blob": "384ac7278f082c9125d7cc7b3d9e62c431b0bf4c",
+      "size": 1173
+    },
+    {
+      "path": "db/migrations/20260603_026_backfill_missing_teacher_profiles.js",
+      "mode": "100644",
+      "git_blob": "4d2bf62714a06c2c6dd37251d688a349d00aa39b",
+      "size": 509
+    },
+    {
+      "path": "db/migrations/20260618_027_payout_management_portal.js",
+      "mode": "100644",
+      "git_blob": "21f5d5c3a2d270ffb52641fc2b512648fd1efefb",
+      "size": 1713
+    },
+    {
+      "path": "db/migrations/20260624_028_teacher_payout_agreement_acceptances.js",
+      "mode": "100644",
+      "git_blob": "4a58d2b84e61d14fcee14a6a9971c2e75f7dc880",
+      "size": 1052
+    },
+    {
+      "path": "db/migrations/20260624_029_teacher_payout_agreement_acceptance_timestamptz.js",
+      "mode": "100644",
+      "git_blob": "b7197ff8fb63cf3d42826b6cda1e74d731dafef4",
+      "size": 627
+    },
+    {
+      "path": "db/migrations/20260627_030_auditable_class_reviews.js",
+      "mode": "100644",
+      "git_blob": "f6895a206bf5ccaa80170328e4d150c6d188bb45",
+      "size": 5675
+    },
+    {
+      "path": "db/migrations/20260628_031_credit_amounts_to_minor_units.js",
+      "mode": "100644",
+      "git_blob": "8e0a5e17efec4b47c7b80a453a3bc88d5d115712",
+      "size": 1468
+    },
+    {
+      "path": "db/migrations/20260628_032_booking_kind.js",
+      "mode": "100644",
+      "git_blob": "39fad5efb1003744691ff9b2eb5d60dd1b71101f",
+      "size": 928
+    },
+    {
+      "path": "db/migrations/20260628_033_account_deletion_credits.js",
+      "mode": "100644",
+      "git_blob": "b446a646d76396b8a6fd9c6d539a46701dbb341c",
+      "size": 1068
+    },
+    {
+      "path": "db/migrations/20260629_034_secure_password_recovery.js",
+      "mode": "100644",
+      "git_blob": "78d9cc408d89c7e3579e81fca1fdc0718b046488",
+      "size": 4861
+    },
+    {
+      "path": "db/migrations/20260702_035_pending_subscription_plan_changes.js",
+      "mode": "100644",
+      "git_blob": "9ee956d6c590f974c41437c134b6a5077ab43962",
+      "size": 975
+    },
+    {
+      "path": "db/migrations/20260714_036_pricing_snapshots_and_monetary_credits.js",
+      "mode": "100644",
+      "git_blob": "32a42500f3791f8dbdbda19f5c52c0bdedf37f0b",
+      "size": 2844
+    },
+    {
+      "path": "db/migrations/20260727_037_admin_user_role.js",
+      "mode": "100644",
+      "git_blob": "3f3d2a3a0b6c0f6ea96eccd24da370b81b8d8d9b",
+      "size": 923
+    },
+    {
+      "path": "db/migrations/20260727_038_admin_people_management.js",
+      "mode": "100644",
+      "git_blob": "d92e3c5038dc268be8fa245a814f82d98373b8cb",
+      "size": 1981
+    },
+    {
+      "path": "db/migrations/20260727_039_notifications.js",
+      "mode": "100644",
+      "git_blob": "3f9b9cab375074f923f4efc9f71e3076869a8af1",
+      "size": 2199
+    },
+    {
+      "path": "db/migrations/20260727_040_admin_notifications.js",
+      "mode": "100644",
+      "git_blob": "4760fe9cae3106d593e08fa258ea9049fd7b88fd",
+      "size": 901
+    },
+    {
+      "path": "db/migrations/20260727_041_notification_broadcasts.js",
+      "mode": "100644",
+      "git_blob": "035af21b189f927b0d078f6fb84a4dc815ec9094",
+      "size": 1010
+    },
+    {
+      "path": "db/migrations/20260727_042_notification_no_device_status.js",
+      "mode": "100644",
+      "git_blob": "8602f50fa1a17e67b34ead21ffe2262f26613775",
+      "size": 1120
+    },
+    {
+      "path": "db/migrations/20260727_043_notification_processing_lock_index.js",
+      "mode": "100644",
+      "git_blob": "d8e8867601933d807176dfc285028d4c519816a0",
+      "size": 500
+    },
+    {
+      "path": "db/migrations/20260728_044_teacher_bio_length.js",
+      "mode": "100644",
+      "git_blob": "f90e26d07cff30da167e83c6ce1abfdd27499896",
+      "size": 806
+    },
+    {
+      "path": "db/migrations/20260730_045_wallet_credit_reservations.js",
+      "mode": "100644",
+      "git_blob": "840070b793c31bcc0a3ed576120b9af074d180f1",
+      "size": 1665
+    },
+    {
+      "path": "db/migrations/20260730_046_pending_subscription_plan_change_requests.js",
+      "mode": "100644",
+      "git_blob": "a7c8aa2d36c3c03860b907d1defc0df45c9f7ae7",
+      "size": 2530
+    },
+    {
+      "path": "db/migrations/20260731_047_class_reminder_intents.js",
+      "mode": "100644",
+      "git_blob": "fdcce17ab2349a2ceef4afd4adfa0d37ad08f7b5",
+      "size": 1677
+    },
+    {
+      "path": "db/migrations/20260731_048_recurring_booking_checkouts.js",
+      "mode": "100644",
+      "git_blob": "29c84ea0163ddcc6fbbd5912bd5b7ead55e878f5",
+      "size": 1756
+    },
+    {
+      "path": "db/migrations/20260810_050_booking_history_rescheduled_action.js",
+      "mode": "100644",
+      "git_blob": "ee7d54c29a0637d0e70b5a274dad6dd889a9d800",
+      "size": 766
+    },
+    {
+      "path": "db/migrations/20260820_051_teacher_profile_review.js",
+      "mode": "100644",
+      "git_blob": "3384e68a764bcd5eafb5a094a95d514273bfd7ff",
+      "size": 480
+    },
+    {
+      "path": "db/migrations/20260821_052_account_deletion_email_challenges.js",
+      "mode": "100644",
+      "git_blob": "024fd180528de9d05eb73660fea7a6495a53818e",
+      "size": 1362
+    },
+    {
+      "path": "db/migrations/20260822_053_booking_payout_sync_state.js",
+      "mode": "100644",
+      "git_blob": "ce39ccf61b842fd319309a0c01f002aa9bff51e6",
+      "size": 1361
+    },
+    {
+      "path": "db/migrations/20260824_054_email_registration_verification.js",
+      "mode": "100644",
+      "git_blob": "7c844ada81e8b098f35ff5242aca1e8127e5d306",
+      "size": 1823
+    },
+    {
+      "path": "db/migrations/20260825_055_booking_rescheduled_status.js",
+      "mode": "100644",
+      "git_blob": "a4ee6654bd223f7ea5dce1fb0142bdfd0ad60396",
+      "size": 1423
+    },
+    {
+      "path": "db/migrations/20260825_056_chime_attendee_idempotency.js",
+      "mode": "100644",
+      "git_blob": "5f522e6a1ed6d3a59456e26c08745a93b81dc5fb",
+      "size": 1488
+    },
+    {
+      "path": "db/migrations/20260825_057_live_class_tracking.js",
+      "mode": "100644",
+      "git_blob": "3c6243627fba12372645f53baf71cb5208a07e29",
+      "size": 967
+    },
+    {
+      "path": "db/migrations/20261112_058_booking_payout_sync_claims.js",
+      "mode": "100644",
+      "git_blob": "88367c62d57d048454b4a1461b76c2530be79d56",
+      "size": 1375
+    },
+    {
+      "path": "db/migrations/legacy/migrations-chime.js",
+      "mode": "100644",
+      "git_blob": "d2745e72f6c412365df4f23e5586420877c16155",
+      "size": 3361
+    },
+    {
+      "path": "db/migrations/legacy/migrations-guideline.js",
+      "mode": "100644",
+      "git_blob": "788fddf73c5e3b2cd92173f4acd143fdcbc8094c",
+      "size": 8870
+    },
+    {
+      "path": "db/migrations/legacy/migrations-live-class.js",
+      "mode": "100644",
+      "git_blob": "b10cee03d14f4cc1ad1a36ee1ab08231a90b3a67",
+      "size": 6000
+    },
+    {
+      "path": "db/migrations/legacy/migrations-recurring-bookings.js",
+      "mode": "100644",
+      "git_blob": "c0cfb3af449fe578af2e9c6540f68f53fafbf951",
+      "size": 3496
+    },
+    {
+      "path": "db/migrations/legacy/migrations-sprint2.js",
+      "mode": "100644",
+      "git_blob": "e14463cad60b981be5c9fc0c86705b6024892a1d",
+      "size": 3778
+    },
+    {
+      "path": "db/migrations/legacy/migrations-student-features.js",
+      "mode": "100644",
+      "git_blob": "740a4443e4607b95e05d16fc0e17f0de2afa4f0b",
+      "size": 3327
+    },
+    {
+      "path": "db/migrations/legacy/migrations-teacher-intro-video.js",
+      "mode": "100644",
+      "git_blob": "e58d40ebe265135e35d5ebda9accbaf0e8766100",
+      "size": 1287
+    },
+    {
+      "path": "db/migrations/migrations-chime.js",
+      "mode": "100644",
+      "git_blob": "d2745e72f6c412365df4f23e5586420877c16155",
+      "size": 3361
+    },
+    {
+      "path": "db/migrations/migrations-guideline.js",
+      "mode": "100644",
+      "git_blob": "788fddf73c5e3b2cd92173f4acd143fdcbc8094c",
+      "size": 8870
+    },
+    {
+      "path": "db/migrations/migrations-live-class.js",
+      "mode": "100644",
+      "git_blob": "b10cee03d14f4cc1ad1a36ee1ab08231a90b3a67",
+      "size": 6000
+    },
+    {
+      "path": "db/migrations/migrations-recurring-bookings.js",
+      "mode": "100644",
+      "git_blob": "c0cfb3af449fe578af2e9c6540f68f53fafbf951",
+      "size": 3496
+    },
+    {
+      "path": "db/migrations/migrations-sprint2.js",
+      "mode": "100644",
+      "git_blob": "e14463cad60b981be5c9fc0c86705b6024892a1d",
+      "size": 3778
+    },
+    {
+      "path": "db/migrations/migrations-student-features.js",
+      "mode": "100644",
+      "git_blob": "740a4443e4607b95e05d16fc0e17f0de2afa4f0b",
+      "size": 3327
+    },
+    {
+      "path": "db/migrations/migrations-teacher-intro-video.js",
+      "mode": "100644",
+      "git_blob": "e58d40ebe265135e35d5ebda9accbaf0e8766100",
+      "size": 1287
+    },
+    {
+      "path": "modules/README.md",
+      "mode": "100644",
+      "git_blob": "03351849f373f837e8f01484aebe51ddbb8d87c2",
+      "size": 4493
+    },
+    {
+      "path": "modules/bookings/index.js",
+      "mode": "100644",
+      "git_blob": "04eed7e3e4e552fee178bcaf4e65b318c6ccec2c",
+      "size": 11065
+    },
+    {
+      "path": "modules/bookings/models/Booking.js",
+      "mode": "100644",
+      "git_blob": "1b1c96aa8dee9759821ae4b297ee52a781e45b50",
+      "size": 3765
+    },
+    {
+      "path": "modules/bookings/models/RecurringBooking.js",
+      "mode": "100644",
+      "git_blob": "e231454715f77e9e84cf4bc97a8bdb932b231ab2",
+      "size": 2552
+    },
+    {
+      "path": "modules/bookings/models/TeacherAvailability.js",
+      "mode": "100644",
+      "git_blob": "feb0a161b8138c92a81382d735958f51ba2a1085",
+      "size": 1912
+    },
+    {
+      "path": "modules/bookings/models/TimeSlot.js",
+      "mode": "100644",
+      "git_blob": "28171cad1075e536c77195902d044ad8fc89d46f",
+      "size": 2171
+    },
+    {
+      "path": "modules/bookings/repositories/BookingHistoryRepository.js",
+      "mode": "100644",
+      "git_blob": "8477ca30d03a615e3ada8d57687068e170ea67fb",
+      "size": 1647
+    },
+    {
+      "path": "modules/bookings/repositories/BookingRepository.js",
+      "mode": "100644",
+      "git_blob": "df7441808b9380a832a84e5f0fac7a2c777d5f55",
+      "size": 15862
+    },
+    {
+      "path": "modules/bookings/repositories/CancellationCreditRepository.js",
+      "mode": "100644",
+      "git_blob": "b208a6c55c7be2d20cb798e0f23d423cf327ece1",
+      "size": 6731
+    },
+    {
+      "path": "modules/bookings/repositories/PendingSubscriptionPlanChangeRepository.js",
+      "mode": "100644",
+      "git_blob": "9550ed4478f735a367f53c088ae86f593e25b73e",
+      "size": 5328
+    },
+    {
+      "path": "modules/bookings/repositories/RecurringBookingCheckoutRepository.js",
+      "mode": "100644",
+      "git_blob": "40b66d19f29f59d85c903dca6aa580e191e10b12",
+      "size": 2688
+    },
+    {
+      "path": "modules/bookings/repositories/RecurringBookingRepository.js",
+      "mode": "100644",
+      "git_blob": "4a29f9e93f301a8f574cf5cabadfcc3959f0562c",
+      "size": 5034
+    },
+    {
+      "path": "modules/bookings/repositories/TeacherAvailabilityRepository.js",
+      "mode": "100644",
+      "git_blob": "a6c8175063e4f5e43de61b8d4f8fae89aebbd47e",
+      "size": 6073
+    },
+    {
+      "path": "modules/bookings/repositories/TimeSlotRepository.js",
+      "mode": "100644",
+      "git_blob": "5c7331353615ea02a6d080c2a2be4a0b5a691ea2",
+      "size": 7976
+    },
+    {
+      "path": "modules/bookings/repositories/WalletCreditReservationRepository.js",
+      "mode": "100644",
+      "git_blob": "da8dba3243061dec537897af49a941a26e59f585",
+      "size": 6891
+    },
+    {
+      "path": "modules/bookings/routes/bookings.js",
+      "mode": "100644",
+      "git_blob": "d045dd9609ec3d02738619f56600fd7aa3ebc350",
+      "size": 20565
+    },
+    {
+      "path": "modules/bookings/routes/history.js",
+      "mode": "100644",
+      "git_blob": "eab5fad9799649e364a30d4759dd31bb8e3f7e2f",
+      "size": 2904
+    },
+    {
+      "path": "modules/bookings/routes/recurring-bookings.js",
+      "mode": "100644",
+      "git_blob": "d62d7e1b2fe98c6aeb601a283a05cbb7cd7c05d7",
+      "size": 11303
+    },
+    {
+      "path": "modules/bookings/routes/recurring-checkouts.js",
+      "mode": "100644",
+      "git_blob": "b143b7dff390819bb7486392b6874f7683f9fb68",
+      "size": 3130
+    },
+    {
+      "path": "modules/bookings/routes/teacher-availability.js",
+      "mode": "100644",
+      "git_blob": "1603cbc745f42eff78ee91d31b0afcefd1b735ea",
+      "size": 5166
+    },
+    {
+      "path": "modules/bookings/routes/teacher-payments.js",
+      "mode": "100644",
+      "git_blob": "fc8a666483f72aa3520dabb77ea91fcf0f712203",
+      "size": 3209
+    },
+    {
+      "path": "modules/bookings/routes/time-slots.js",
+      "mode": "100644",
+      "git_blob": "f25ba801023b0563131325ccc75d2ea0ad5f7b71",
+      "size": 8415
+    },
+    {
+      "path": "modules/bookings/services/BookingPaymentSyncService.js",
+      "mode": "100644",
+      "git_blob": "858f76467531779ae38c67756791e24849106085",
+      "size": 2883
+    },
+    {
+      "path": "modules/bookings/services/BookingService.js",
+      "mode": "100644",
+      "git_blob": "43d3c5f3ba21a74c3e7c9bf13af242f2c913151c",
+      "size": 73229
+    },
+    {
+      "path": "modules/bookings/services/RecurringBookingCheckoutService.js",
+      "mode": "100644",
+      "git_blob": "9e85cab61d7ca62dc3d0b71eddcb273d37d97ea3",
+      "size": 19833
+    },
+    {
+      "path": "modules/bookings/services/RecurringBookingService.js",
+      "mode": "100644",
+      "git_blob": "7dfefe2159737cfd09b4bfb6d06cf5d109267c53",
+      "size": 78694
+    },
+    {
+      "path": "modules/bookings/services/RollingSlotMaintenanceService.js",
+      "mode": "100644",
+      "git_blob": "b2ee36c319cad1ac1de70fc1717d26d376e5aecf",
+      "size": 1454
+    },
+    {
+      "path": "modules/bookings/services/SlotReservationService.js",
+      "mode": "100644",
+      "git_blob": "457a9aec99f6e9d29ecada48cc175bd6bdce2edf",
+      "size": 9860
+    },
+    {
+      "path": "modules/bookings/services/SubscriptionBillingSyncService.js",
+      "mode": "100644",
+      "git_blob": "4eaf365c32dd5be942c5cdac3f80d3e630f69a0b",
+      "size": 12041
+    },
+    {
+      "path": "modules/bookings/services/TeacherAvailabilityService.js",
+      "mode": "100644",
+      "git_blob": "1b1777507b4de82e2b42772645d2665ebb69be31",
+      "size": 6086
+    },
+    {
+      "path": "modules/bookings/services/TeacherPaymentService.js",
+      "mode": "100644",
+      "git_blob": "3e5e351dfc8b389cdadbbb30922dc15c6d571cbc",
+      "size": 8609
+    },
+    {
+      "path": "modules/bookings/services/TimeSlotGeneratorService.js",
+      "mode": "100644",
+      "git_blob": "902c525fdb25c04500e3e41a2a588f59b69de716",
+      "size": 11291
+    },
+    {
+      "path": "modules/bookings/services/TutorPayoutSyncService.js",
+      "mode": "100644",
+      "git_blob": "e6d9e9997499ab96cfa098d28b3928df35657e6f",
+      "size": 3984
+    },
+    {
+      "path": "modules/bookings/validators/BookingValidator.js",
+      "mode": "100644",
+      "git_blob": "c53bf141b0adecb7d997274186b68d2ef3317da0",
+      "size": 4189
+    },
+    {
+      "path": "modules/bookings/validators/TeacherAvailabilityValidator.js",
+      "mode": "100644",
+      "git_blob": "168f6c2cea0af38a985081b44dcd1f69377251be",
+      "size": 2105
+    },
+    {
+      "path": "modules/bookings/validators/TimeSlotValidator.js",
+      "mode": "100644",
+      "git_blob": "741da9fef164666f327d862a67c8a7e8253f4f27",
+      "size": 1951
+    },
+    {
+      "path": "modules/chime/controllers/chimeController.js",
+      "mode": "100644",
+      "git_blob": "457dcd1a2382a5c9b9c63a924f5e39340f6bd67c",
+      "size": 13915
+    },
+    {
+      "path": "modules/chime/index.js",
+      "mode": "100644",
+      "git_blob": "2a58e67d44c875db850c8c438369a514e76d5ffc",
+      "size": 1127
+    },
+    {
+      "path": "modules/chime/repositories/ChimeMeetingRepository.js",
+      "mode": "100644",
+      "git_blob": "be4175548a44114dea1f322c4112b61f27782b9a",
+      "size": 5728
+    },
+    {
+      "path": "modules/chime/routes/chimeRoutes.js",
+      "mode": "100644",
+      "git_blob": "da3ba6aab2c5a669cfbc048442a2391e06f3cc33",
+      "size": 393
+    },
+    {
+      "path": "modules/chime/services/chimeService.js",
+      "mode": "100644",
+      "git_blob": "621c846a271c6d6791267dbf5454290fc97e357a",
+      "size": 3221
+    },
+    {
+      "path": "modules/guidelines/index.js",
+      "mode": "100644",
+      "git_blob": "630266f2ad0ff91d810276531376a23f1417d24c",
+      "size": 1268
+    },
+    {
+      "path": "modules/guidelines/models/Guideline.js",
+      "mode": "100644",
+      "git_blob": "66fde6afeddb4cf72bb9974f7aa4e42aaf122b50",
+      "size": 760
+    },
+    {
+      "path": "modules/guidelines/models/GuidelineSubject.js",
+      "mode": "100644",
+      "git_blob": "ab688b70ddfe3576d00222f15416f269e886184e",
+      "size": 1510
+    },
+    {
+      "path": "modules/guidelines/repositories/GuidelineRepository.js",
+      "mode": "100644",
+      "git_blob": "56a7d354f37c27591a6ecfb27046ecf1d5c9530e",
+      "size": 5357
+    },
+    {
+      "path": "modules/guidelines/routes/guidelines.js",
+      "mode": "100644",
+      "git_blob": "47556082c29f8b6c674f85ee862e35a4bd633391",
+      "size": 3345
+    },
+    {
+      "path": "modules/guidelines/services/GuidelineService.js",
+      "mode": "100644",
+      "git_blob": "b77919de7337d8ee8f43128dbf1b7c6276a022bf",
+      "size": 4575
+    },
+    {
+      "path": "modules/live-class/index.js",
+      "mode": "100644",
+      "git_blob": "c1aadb8f6b00561477f7c1aae55c9b9e5109121f",
+      "size": 3620
+    },
+    {
+      "path": "modules/live-class/models/ChatMessage.js",
+      "mode": "100644",
+      "git_blob": "7fcaa6fa6d44f537c0de9105084f8433b358c305",
+      "size": 754
+    },
+    {
+      "path": "modules/live-class/models/LiveClassSession.js",
+      "mode": "100644",
+      "git_blob": "1dee4f92c9a99d0c12cf39b410e313998af06be1",
+      "size": 3503
+    },
+    {
+      "path": "modules/live-class/repositories/AttendanceEventRepository.js",
+      "mode": "100644",
+      "git_blob": "420fe3a918bb237d7f704f745891af50ba8220f6",
+      "size": 16336
+    },
+    {
+      "path": "modules/live-class/repositories/ChatMessageRepository.js",
+      "mode": "100644",
+      "git_blob": "3771433b3c0c02423bead2b409c0a4f14171ac00",
+      "size": 3599
+    },
+    {
+      "path": "modules/live-class/repositories/LiveClassSessionRepository.js",
+      "mode": "100644",
+      "git_blob": "1f91f28ca2c19e83a98976c1b1afe4954eb386ed",
+      "size": 12166
+    },
+    {
+      "path": "modules/live-class/routes/class-review.js",
+      "mode": "100644",
+      "git_blob": "ff4b14dbfdfd67ed847605fdc9c31430512550ab",
+      "size": 3014
+    },
+    {
+      "path": "modules/live-class/routes/live-class.js",
+      "mode": "100644",
+      "git_blob": "87040fbb4cd1ddbe7900fc6e30dcde3d47591d9a",
+      "size": 10033
+    },
+    {
+      "path": "modules/live-class/services/AttendancePolicy.js",
+      "mode": "100644",
+      "git_blob": "0836b8cdc9701e03ff47ee30add7f33a35a827d1",
+      "size": 4357
+    },
+    {
+      "path": "modules/live-class/services/ClassReviewService.js",
+      "mode": "100644",
+      "git_blob": "aff2b285b7298f983a5456ad02cee2afa3cfa175",
+      "size": 17450
+    },
+    {
+      "path": "modules/live-class/services/LiveClassService.js",
+      "mode": "100644",
+      "git_blob": "d0d9dc4113b73bd4d738551e45ff36bb2a878bcc",
+      "size": 16659
+    },
+    {
+      "path": "modules/live-class/services/LiveTrackingPolicy.js",
+      "mode": "100644",
+      "git_blob": "be075d64b5bf97517abb194cb22a293a0b5ae3e8",
+      "size": 4204
+    },
+    {
+      "path": "modules/live-class/services/WebSocketManager.js",
+      "mode": "100644",
+      "git_blob": "0fc0a96f61aa08dc6538e0186a3dcb6cfe8cdaad",
+      "size": 10191
+    },
+    {
+      "path": "modules/messaging/index.js",
+      "mode": "100644",
+      "git_blob": "6184d8b8ecb706778e604d1e1b3734461b87c35c",
+      "size": 1180
+    },
+    {
+      "path": "modules/messaging/repositories/ConversationRepository.js",
+      "mode": "100644",
+      "git_blob": "b205e9d174778c4b4299a292adbdf8170bfe739e",
+      "size": 4834
+    },
+    {
+      "path": "modules/messaging/repositories/MessageRepository.js",
+      "mode": "100644",
+      "git_blob": "e7dcb11a99c84f8a721ff2f4225d164cb04132f1",
+      "size": 2354
+    },
+    {
+      "path": "modules/messaging/routes/messaging.js",
+      "mode": "100644",
+      "git_blob": "018d67aabf1b9d76ef9908a4d7f77589cc7ebedb",
+      "size": 4615
+    },
+    {
+      "path": "modules/messaging/services/MessagingService.js",
+      "mode": "100644",
+      "git_blob": "4425edb7ae71693b37abaa882f2eb3a9e0b94fed",
+      "size": 5553
+    },
+    {
+      "path": "modules/notifications/index.js",
+      "mode": "100644",
+      "git_blob": "6f0b48429f96d6718085bb22481e0c8c34cf1cb5",
+      "size": 814
+    },
+    {
+      "path": "modules/notifications/repositories/NotificationRepository.js",
+      "mode": "100644",
+      "git_blob": "f82210599f8cbe41ba1cbb0a98b9fb4d23f418e3",
+      "size": 8847
+    },
+    {
+      "path": "modules/notifications/routes/notifications.js",
+      "mode": "100644",
+      "git_blob": "7a2edabcf27b561ad7bcc77e8864a8840e56369e",
+      "size": 4205
+    },
+    {
+      "path": "modules/notifications/services/ClassReminderSchedulerService.js",
+      "mode": "100644",
+      "git_blob": "e3add59f5d022f1d49a00a507c3865f9bb39f6ae",
+      "size": 6972
+    },
+    {
+      "path": "modules/notifications/services/NotificationService.js",
+      "mode": "100644",
+      "git_blob": "19140d0c651a1aac87e07187ed29b21864c9901b",
+      "size": 7896
+    },
+    {
+      "path": "modules/session/README.md",
+      "mode": "100644",
+      "git_blob": "82d0c3195589df32103b22d09605a31c33e7d966",
+      "size": 6566
+    },
+    {
+      "path": "modules/session/index.js",
+      "mode": "100644",
+      "git_blob": "b18c79c40db5919676c764c0854b13b55bc73683",
+      "size": 4082
+    },
+    {
+      "path": "modules/session/routes/deviceTokens.js",
+      "mode": "100644",
+      "git_blob": "889838865d75292e4feb18a649cf1bdb5de739d9",
+      "size": 2137
+    },
+    {
+      "path": "modules/session/routes/emailVerification.js",
+      "mode": "100644",
+      "git_blob": "8817147ce502a23b8691502c6d4835b5b1fb5462",
+      "size": 1504
+    },
+    {
+      "path": "modules/session/routes/login.js",
+      "mode": "100644",
+      "git_blob": "db059c5dad9c60f3d81185ac112129232e250ca3",
+      "size": 2653
+    },
+    {
+      "path": "modules/session/routes/passwordRecovery.js",
+      "mode": "100644",
+      "git_blob": "8eb8a2b9ad63b33ed3de6900ddd7d28a3a181222",
+      "size": 2678
+    },
+    {
+      "path": "modules/session/routes/protected.js",
+      "mode": "100644",
+      "git_blob": "6b79da847ae1b29f59ab46ba49e959ff1c362ac0",
+      "size": 2907
+    },
+    {
+      "path": "modules/session/routes/refresh.js",
+      "mode": "100644",
+      "git_blob": "223762929611503cc9ed30ac2dccec227cd2094a",
+      "size": 1225
+    },
+    {
+      "path": "modules/session/routes/socialAuth.js",
+      "mode": "100644",
+      "git_blob": "00747518eee2f64314457a17a39193d60433ca16",
+      "size": 2684
+    },
+    {
+      "path": "modules/session/services/DatabaseConnection.js",
+      "mode": "100644",
+      "git_blob": "f49a4da9a288315d5032c1653ccf6a1dfa6f1142",
+      "size": 3602
+    },
+    {
+      "path": "modules/session/services/EmailRegistrationVerificationService.js",
+      "mode": "100644",
+      "git_blob": "c550febf9943c2f2aa5ba1af9cc88a2bf57f9744",
+      "size": 8324
+    },
+    {
+      "path": "modules/session/services/JwtService.js",
+      "mode": "100644",
+      "git_blob": "62b3d26d35cbe5ccef08f6b7c4a3f378247189d8",
+      "size": 10060
+    },
+    {
+      "path": "modules/session/services/OpenIdTokenVerifier.js",
+      "mode": "100644",
+      "git_blob": "cb856844b9ecd91e67d2bdd6593eba153a41000e",
+      "size": 5098
+    },
+    {
+      "path": "modules/session/services/SecurePasswordRecoveryService.js",
+      "mode": "100644",
+      "git_blob": "8b817044b86a58ab23ab8f170c2c285538ceb1eb",
+      "size": 9476
+    },
+    {
+      "path": "modules/session/services/SessionService.js",
+      "mode": "100644",
+      "git_blob": "982adc3d22b4b0192ed4cbb0fadfbf9360310e38",
+      "size": 12325
+    },
+    {
+      "path": "modules/session/services/SocialAuthService.js",
+      "mode": "100644",
+      "git_blob": "d9dba8e7520800c420592c54210b89ada5000466",
+      "size": 8200
+    },
+    {
+      "path": "modules/session/services/SocialProviderVerifiers.js",
+      "mode": "100644",
+      "git_blob": "d1f41e0b64eaf5127431c25b78aea2b3f2e0e590",
+      "size": 992
+    },
+    {
+      "path": "modules/session/services/UserRepository.js",
+      "mode": "100644",
+      "git_blob": "913ee7e190282590bccdbeb1bf4d0f3aece8fa1e",
+      "size": 16714
+    },
+    {
+      "path": "modules/shared/currency.js",
+      "mode": "100644",
+      "git_blob": "e451a1872f0ab2f90b49d9dc9a8e5db39d3ce227",
+      "size": 7110
+    },
+    {
+      "path": "modules/shared/pricingPolicy.js",
+      "mode": "100644",
+      "git_blob": "e73fc3d1f157128018188f9e5f1cb350763bed6b",
+      "size": 3257
+    },
+    {
+      "path": "modules/subscriptions/utils/billingCycle.js",
+      "mode": "100644",
+      "git_blob": "f456c0d372ef77d27eb1502616bbff0957f0ed5c",
+      "size": 2689
+    },
+    {
+      "path": "modules/subscriptions/utils/billingCycle.test.js",
+      "mode": "100644",
+      "git_blob": "359aa5009d361af4bf0b6097887d7936e5f7bf32",
+      "size": 3068
+    },
+    {
+      "path": "modules/users/index.js",
+      "mode": "100644",
+      "git_blob": "a8d87177f5b0c990d7b181a22a4a1f3125c089a5",
+      "size": 7864
+    },
+    {
+      "path": "modules/users/models/StudentCredit.js",
+      "mode": "100644",
+      "git_blob": "022011fd0fe76820b6b452fffbc0f1495da8fe24",
+      "size": 870
+    },
+    {
+      "path": "modules/users/models/StudentProfile.js",
+      "mode": "100644",
+      "git_blob": "c51feb741bca828127b370ce77abb26c0ca87fc7",
+      "size": 1083
+    },
+    {
+      "path": "modules/users/models/StudentTeacherSubscription.js",
+      "mode": "100644",
+      "git_blob": "070a77256a1d0d54be83f9bae1c988ca8e610978",
+      "size": 1097
+    },
+    {
+      "path": "modules/users/models/TeacherProfile.js",
+      "mode": "100644",
+      "git_blob": "ac56f9b814a40eb69da178cba8de262c5b4b722c",
+      "size": 3626
+    },
+    {
+      "path": "modules/users/models/TeacherStudentHistoryItem.js",
+      "mode": "100644",
+      "git_blob": "cabae8247dfb72ed643a430e803fd90a3918ae97",
+      "size": 723
+    },
+    {
+      "path": "modules/users/models/TeacherStudentListItem.js",
+      "mode": "100644",
+      "git_blob": "449830e7aa779265263a78c76d57d309659f0a8d",
+      "size": 551
+    },
+    {
+      "path": "modules/users/models/User.js",
+      "mode": "100644",
+      "git_blob": "4ecdf7e4bb0435ffada6a10af37d81d89ee2c1b0",
+      "size": 2511
+    },
+    {
+      "path": "modules/users/repositories/StudentCreditRepository.js",
+      "mode": "100644",
+      "git_blob": "dea9937b9c5a4be07e798dfc17de44a7ebd59a8e",
+      "size": 5796
+    },
+    {
+      "path": "modules/users/repositories/StudentRepository.js",
+      "mode": "100644",
+      "git_blob": "525076bb8566e4f7a45272acecddf7063eff8f94",
+      "size": 2081
+    },
+    {
+      "path": "modules/users/repositories/StudentTeacherSubscriptionRepository.js",
+      "mode": "100644",
+      "git_blob": "014b65d0362945c1b63350fbdb0994fd727f3829",
+      "size": 13326
+    },
+    {
+      "path": "modules/users/repositories/SubscriptionCreditsRepository.js",
+      "mode": "100644",
+      "git_blob": "a2823bbc51548d016cb9b72eefbcc38c84874480",
+      "size": 4812
+    },
+    {
+      "path": "modules/users/repositories/TeacherRepository.js",
+      "mode": "100644",
+      "git_blob": "47e78996cef96b03876f114a70f62f3c66c834b8",
+      "size": 10358
+    },
+    {
+      "path": "modules/users/repositories/UserRepository.js",
+      "mode": "100644",
+      "git_blob": "bd17a0350925414f477e53dc934525dc2f0d4e1b",
+      "size": 3414
+    },
+    {
+      "path": "modules/users/routes/admin-users.js",
+      "mode": "100644",
+      "git_blob": "cd3981089d49c6da519dd5a149c9010f92ed0225",
+      "size": 3685
+    },
+    {
+      "path": "modules/users/routes/payout-management.js",
+      "mode": "100644",
+      "git_blob": "833829d75a585f748b1a73b49e03639133aa7609",
+      "size": 8603
+    },
+    {
+      "path": "modules/users/routes/students.js",
+      "mode": "100644",
+      "git_blob": "fc99f16d4ea7100e1364113f4c8560a85c5849c2",
+      "size": 19337
+    },
+    {
+      "path": "modules/users/routes/teachers.js",
+      "mode": "100644",
+      "git_blob": "a1d6c6d6101d336a25fa83ec1b8b3789f182b4d3",
+      "size": 49652
+    },
+    {
+      "path": "modules/users/routes/users.js",
+      "mode": "100644",
+      "git_blob": "3c8fcf3bf091b6f9a9eb47cbd77f586f8d3c1dcd",
+      "size": 8132
+    },
+    {
+      "path": "modules/users/services/AccountDeletionEmailChallengeService.js",
+      "mode": "100644",
+      "git_blob": "c6e9c679d73c8247bf6702fe49b592bc1cf3309d",
+      "size": 5505
+    },
+    {
+      "path": "modules/users/services/AccountDeletionService.js",
+      "mode": "100644",
+      "git_blob": "b0cfa6f1bfeb6978097856dca880a30212d9584f",
+      "size": 13303
+    },
+    {
+      "path": "modules/users/services/AdaptiveReauthenticationVerifier.js",
+      "mode": "100644",
+      "git_blob": "3ca1dc5a06ff077ac858af9328c0ddccc9a0710b",
+      "size": 2877
+    },
+    {
+      "path": "modules/users/services/AdminUserService.js",
+      "mode": "100644",
+      "git_blob": "05c2eabc710cbcd07665567845bb751ca1d97427",
+      "size": 25269
+    },
+    {
+      "path": "modules/users/services/AvatarUploadService.js",
+      "mode": "100644",
+      "git_blob": "fc61250f53ea12d2124ecaec609ab6ec799bd8a2",
+      "size": 7384
+    },
+    {
+      "path": "modules/users/services/CurrencyDisplayService.js",
+      "mode": "100644",
+      "git_blob": "928611e93f260029a6d315f7371188cb326d2f99",
+      "size": 7345
+    },
+    {
+      "path": "modules/users/services/MailService.js",
+      "mode": "100644",
+      "git_blob": "255c8d331770bfd4d0df7d15ee7ed5207129dd65",
+      "size": 15899
+    },
+    {
+      "path": "modules/users/services/PaymentStatusSyncService.js",
+      "mode": "100644",
+      "git_blob": "2bdc7013b8189bf7ac66360c6a354083f5613d32",
+      "size": 1673
+    },
+    {
+      "path": "modules/users/services/PayoutManagementService.js",
+      "mode": "100644",
+      "git_blob": "3048130b2d15933bfc0e1937e4b52927aae753ba",
+      "size": 10575
+    },
+    {
+      "path": "modules/users/services/StudentService.js",
+      "mode": "100644",
+      "git_blob": "d20012e717b274f2c0bb6500b9cc38bbd5263fbf",
+      "size": 45741
+    },
+    {
+      "path": "modules/users/services/TeacherOnboardingService.js",
+      "mode": "100644",
+      "git_blob": "f5226d40e31352a86ad8e0d737cb9694923ea851",
+      "size": 4124
+    },
+    {
+      "path": "modules/users/services/TeacherPayoutOnboardingService.js",
+      "mode": "100644",
+      "git_blob": "82cc45e8472096a48da10d33b9dbc1baa4b982f4",
+      "size": 17359
+    },
+    {
+      "path": "modules/users/services/TeacherService.js",
+      "mode": "100644",
+      "git_blob": "21bb546891709a7f213980bce381ab61cba297db",
+      "size": 28394
+    },
+    {
+      "path": "modules/users/services/TeacherSettlementPricingService.js",
+      "mode": "100644",
+      "git_blob": "229153ac3434da54d437e026a1fc55f98952ad1a",
+      "size": 5281
+    },
+    {
+      "path": "modules/users/services/TeacherTaxComplianceService.js",
+      "mode": "100644",
+      "git_blob": "946eb52120499fe8effccb1e1ca90c2369381e03",
+      "size": 9102
+    },
+    {
+      "path": "modules/users/services/UserService.js",
+      "mode": "100644",
+      "git_blob": "c6210cd20fe361acc5d1c7ed573bdb133b9dad89",
+      "size": 14346
+    },
+    {
+      "path": "modules/users/services/paymentStatusUtils.js",
+      "mode": "100644",
+      "git_blob": "39ae47ff7a3e2e42444b5b5ae6e0ef08bc75abb8",
+      "size": 460
+    },
+    {
+      "path": "modules/users/validators/StudentValidator.js",
+      "mode": "100644",
+      "git_blob": "8b00a769a996007e6465b5140cd9f2164f122eb9",
+      "size": 402
+    },
+    {
+      "path": "modules/users/validators/TeacherValidator.js",
+      "mode": "100644",
+      "git_blob": "d6db79f5e12c304752331571f3017a976c34e568",
+      "size": 5173
+    },
+    {
+      "path": "modules/users/validators/UserValidator.js",
+      "mode": "100644",
+      "git_blob": "7b78d6f96a115d764e109fa46a64c51b3cd0fede",
+      "size": 1993
+    },
+    {
+      "path": "package-lock.json",
+      "mode": "100644",
+      "git_blob": "520220ee199606efdaf5d6107370f865995a5fab",
+      "size": 193554
+    },
+    {
+      "path": "package.json",
+      "mode": "100644",
+      "git_blob": "50870411f3c559eabe4d76e94a62eb9824cb64c1",
+      "size": 3220
+    },
+    {
+      "path": "plugins/README.md",
+      "mode": "100644",
+      "git_blob": "1e61ee5bcd8de673f65c1a274aeb2ea3752bf630",
+      "size": 740
+    },
+    {
+      "path": "plugins/auth.js",
+      "mode": "100644",
+      "git_blob": "0704c79434f8c3b11622f44d4270c6f21e613626",
+      "size": 4356
+    },
+    {
+      "path": "plugins/cors.js",
+      "mode": "100644",
+      "git_blob": "f040385cb54773f3b575d47746e2f0fd34d067a4",
+      "size": 2031
+    },
+    {
+      "path": "plugins/database.js",
+      "mode": "100644",
+      "git_blob": "b05b82de9d4b1a2733a59975d6885499c27d2e01",
+      "size": 1443
+    },
+    {
+      "path": "plugins/jwt-service.js",
+      "mode": "100644",
+      "git_blob": "462b776080d8ae3a36cb95f0a28a33b351148ad9",
+      "size": 3095
+    },
+    {
+      "path": "plugins/sensible.js",
+      "mode": "100644",
+      "git_blob": "a8d912e264deab9cc136d9493cf6f69ec6f372d8",
+      "size": 309
+    },
+    {
+      "path": "plugins/support.js",
+      "mode": "100644",
+      "git_blob": "b379ecc6b583963710a6ce2277b0d47ffec75ee3",
+      "size": 279
+    },
+    {
+      "path": "routes/README.md",
+      "mode": "100644",
+      "git_blob": "75b5658cc6596e18d6e45e50e6a249aebe10208f",
+      "size": 1535
+    },
+    {
+      "path": "routes/config.js",
+      "mode": "100644",
+      "git_blob": "7333d29765d99d88a92479eff6ff6788ee28830b",
+      "size": 625
+    },
+    {
+      "path": "routes/example/index.js",
+      "mode": "100644",
+      "git_blob": "cd2c47723e9daa8922c66c6887e3c64f4638e669",
+      "size": 156
+    },
+    {
+      "path": "routes/payments-webhook.js",
+      "mode": "100644",
+      "git_blob": "0e8da8486fd74ae9104b9d6b0233b0c6b8784524",
+      "size": 4254
+    },
+    {
+      "path": "routes/root.js",
+      "mode": "100644",
+      "git_blob": "929a9876615b783d01ed6ccab0862731424a1c67",
+      "size": 150
+    },
+    {
+      "path": "scripts/db/bootstrap-base-schema.js",
+      "mode": "100644",
+      "git_blob": "ba9b34478747e02b7be868cd923372bf4253cc3a",
+      "size": 18959
+    },
+    {
+      "path": "scripts/db/migrate.js",
+      "mode": "100644",
+      "git_blob": "be3555b3a7fd6b1147d94162ea930e17afc41940",
+      "size": 3299
+    },
+    {
+      "path": "scripts/process-subscription-renewals.js",
+      "mode": "100644",
+      "git_blob": "8ed3f3973da0d282942060e96d0c7ffb48452d2c",
+      "size": 6100
+    },
+    {
+      "path": "scripts/qa/guideline-fixture.js",
+      "mode": "100644",
+      "git_blob": "a87468dc8d1ae4f23f5bb7e62b13776bccc4e743",
+      "size": 2209
+    },
+    {
+      "path": "test/00-avatar-private-urls.test.js",
+      "mode": "100644",
+      "git_blob": "e14024b523ccf5f1a2f3f02f7e8b6c7eedf056b1",
+      "size": 5035
+    },
+    {
+      "path": "test/e2e/auth.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "e2e9d28c4cec13a5a1a40ed1240acedad2816165",
+      "size": 9670
+    },
+    {
+      "path": "test/e2e/availability.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "b768799bcacb21c06e08a0a9159fcb2fb1502acf",
+      "size": 12080
+    },
+    {
+      "path": "test/e2e/booking.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "9ed23d544de8ee8cc3034e6a3c1bba8be6c1f37e",
+      "size": 30855
+    },
+    {
+      "path": "test/e2e/cancellation.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "5241bacded36396644ae9a12249eed00001c927e",
+      "size": 12105
+    },
+    {
+      "path": "test/e2e/class-review-resolution.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "6126cc026814d0ca8c5f2e732cd77aadabe9db90",
+      "size": 3906
+    },
+    {
+      "path": "test/e2e/class-review.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "0efccb2a2a33bf5e8883272144f4a41d1f43bb49",
+      "size": 3852
+    },
+    {
+      "path": "test/e2e/edge.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "4ffb88c138496e253f1819d3ff5d59619dbf63d6",
+      "size": 5038
+    },
+    {
+      "path": "test/e2e/guidelines.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "b22983f5ae283fda2544b47e514c27143d7a1e6b",
+      "size": 1783
+    },
+    {
+      "path": "test/e2e/helpers/build.js",
+      "mode": "100644",
+      "git_blob": "d206c1c8e890bbdf3ca52e180d2cebd1b70eb84f",
+      "size": 1760
+    },
+    {
+      "path": "test/e2e/helpers/db.js",
+      "mode": "100644",
+      "git_blob": "65f29549c366b38c42ceb5b7fcacc29e3d8eca7e",
+      "size": 16329
+    },
+    {
+      "path": "test/e2e/helpers/payment-service.js",
+      "mode": "100644",
+      "git_blob": "8e6c194b3c41869f8ac9df5125fd7f9360d8c9a6",
+      "size": 511
+    },
+    {
+      "path": "test/e2e/live-class-tracking.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "9084766c31dd496554bc4e937a033ca02d23f516",
+      "size": 2190
+    },
+    {
+      "path": "test/e2e/messaging.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "8cfa7a949f03f7378b134064afd8c4915fb2cbad",
+      "size": 6796
+    },
+    {
+      "path": "test/e2e/onboarding.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "e53045e9df770acd45bf6d38fe7bb1082a305290",
+      "size": 10658
+    },
+    {
+      "path": "test/e2e/operations.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "2d26b0f6bda83a70c4a98b88a582b03924a5481b",
+      "size": 7007
+    },
+    {
+      "path": "test/e2e/password.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "2b7490bd458e8204c3cf73a03d72d98b68db9058",
+      "size": 9256
+    },
+    {
+      "path": "test/e2e/payment.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "d26dbb18098531bbbdcc4fa5a9238804978b0ef3",
+      "size": 11988
+    },
+    {
+      "path": "test/e2e/payout-readiness.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "af9158c31a57abcf23b999d49e8aebb64ed36996",
+      "size": 14719
+    },
+    {
+      "path": "test/e2e/profile.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "737964238b9c58e29b94d582851cde60057f4eb3",
+      "size": 4848
+    },
+    {
+      "path": "test/e2e/recurring-checkout.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "1f599bba3821b442875584ea4e153a3568c76fcd",
+      "size": 12864
+    },
+    {
+      "path": "test/e2e/reschedule.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "daee006671cf7ec304eef12b9a5c8acc2934ae1f",
+      "size": 11597
+    },
+    {
+      "path": "test/e2e/session.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "29da842563a80fc69ae6e059cd1ec9f929ee3aa0",
+      "size": 5791
+    },
+    {
+      "path": "test/e2e/stripe-sandbox.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "c478f2741f406f6ff4e790b7bc7b390d37d69cbc",
+      "size": 7457
+    },
+    {
+      "path": "test/e2e/subscription.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "84aeb778b2543b9bccab2ff69579a649f88d9c83",
+      "size": 27642
+    },
+    {
+      "path": "test/e2e/teacher-students.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "f2606af282fe5190978fe6a866c1d673375d890f",
+      "size": 7244
+    },
+    {
+      "path": "test/e2e/tutor-profile.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "dd1a3437b16fa91f05ed15e8b9b041a204586547",
+      "size": 3094
+    },
+    {
+      "path": "test/e2e/tutor-settlement.e2e.test.js",
+      "mode": "100644",
+      "git_blob": "a8331ac6959449f0452df1142c5d2fb138031bd1",
+      "size": 3916
+    },
+    {
+      "path": "test/ecosystem-renewal-cron.test.js",
+      "mode": "100644",
+      "git_blob": "3dbfdf63786663da6e19b3466007fe0ad2472a43",
+      "size": 611
+    },
+    {
+      "path": "test/helper.js",
+      "mode": "100644",
+      "git_blob": "021eddf9c2b1dc6935ef0239a9607f7216d74e18",
+      "size": 1042
+    },
+    {
+      "path": "test/modules/bookings/bookings-routes.test.js",
+      "mode": "100644",
+      "git_blob": "d118a5cabb526f34384ca9e5f956cedf4c22dd20",
+      "size": 7160
+    },
+    {
+      "path": "test/modules/bookings/critical-payment-contracts.test.js",
+      "mode": "100644",
+      "git_blob": "c98e5afa8973154a95124a6795db5ac71d686437",
+      "size": 8167
+    },
+    {
+      "path": "test/modules/bookings/currency-storage.test.js",
+      "mode": "100644",
+      "git_blob": "c43723ca48437e10e0fa20795eb4ae3101dedb7a",
+      "size": 2054
+    },
+    {
+      "path": "test/modules/bookings/history-routes.test.js",
+      "mode": "100644",
+      "git_blob": "8070e448a9600e83c31fcbb61468b626b4bf1716",
+      "size": 3244
+    },
+    {
+      "path": "test/modules/bookings/logic.test.js",
+      "mode": "100644",
+      "git_blob": "c179c592a93513c9790ad9367427dcd747b9894d",
+      "size": 59584
+    },
+    {
+      "path": "test/modules/bookings/pricing-context.test.js",
+      "mode": "100644",
+      "git_blob": "5a54c38c8650536046cb3c19c636baf8a9f64c79",
+      "size": 5516
+    },
+    {
+      "path": "test/modules/bookings/recurring-bookings-routes.test.js",
+      "mode": "100644",
+      "git_blob": "b4cd5bb2f4eb707519d943d7be0edc53dbc23b55",
+      "size": 4820
+    },
+    {
+      "path": "test/modules/bookings/recurring-checkout-routes.test.js",
+      "mode": "100644",
+      "git_blob": "3812688a352a43beef8a0c28a5237e3cc7742e4b",
+      "size": 3739
+    },
+    {
+      "path": "test/modules/bookings/recurring-checkout-service.test.js",
+      "mode": "100644",
+      "git_blob": "919c6ae90cb66cf4521ee1c7fc6ed780addcbf75",
+      "size": 13344
+    },
+    {
+      "path": "test/modules/bookings/recurring-plan-change-reservations.test.js",
+      "mode": "100644",
+      "git_blob": "1ca844c3cfbd7abb01286cdf418bf38da4186dc7",
+      "size": 9097
+    },
+    {
+      "path": "test/modules/bookings/repository.test.js",
+      "mode": "100644",
+      "git_blob": "a27277964eb43d87edb9e0f7f97d66ed5acb470e",
+      "size": 5709
+    },
+    {
+      "path": "test/modules/bookings/rolling-slot-maintenance-service.test.js",
+      "mode": "100644",
+      "git_blob": "7cc3c6bd1c3e0c6a2618a85d489bef802c93e1d4",
+      "size": 1959
+    },
+    {
+      "path": "test/modules/bookings/services/slot-reservation-service.test.js",
+      "mode": "100644",
+      "git_blob": "8a48a7fda502b83593e73d07dd4f0d9ef9849f2c",
+      "size": 6993
+    },
+    {
+      "path": "test/modules/bookings/services/time-slot-generator-service.test.js",
+      "mode": "100644",
+      "git_blob": "d73b3306bdbce512f71ea0cb2ab26bf113e25003",
+      "size": 5037
+    },
+    {
+      "path": "test/modules/bookings/subscription-billing-sync-service.test.js",
+      "mode": "100644",
+      "git_blob": "056791dd2124b80c54f09419486fb122579cf091",
+      "size": 3732
+    },
+    {
+      "path": "test/modules/bookings/subscription-credit-booking.test.js",
+      "mode": "100644",
+      "git_blob": "f592fbadc424480389d19e1d2a613c86fa484c21",
+      "size": 2735
+    },
+    {
+      "path": "test/modules/bookings/teacher-availability-routes.test.js",
+      "mode": "100644",
+      "git_blob": "0aaa9ba5123adcd69e9ed46890eae1c2eff8c144",
+      "size": 3626
+    },
+    {
+      "path": "test/modules/bookings/teacher-availability-service.test.js",
+      "mode": "100644",
+      "git_blob": "c5082039f7b2673286f334cc8b947057a1c33fbb",
+      "size": 4067
+    },
+    {
+      "path": "test/modules/bookings/time-slots-routes.test.js",
+      "mode": "100644",
+      "git_blob": "06ec9c4678313f36e1388ac9dc61cbb733328345",
+      "size": 751
+    },
+    {
+      "path": "test/modules/bookings/wallet-credit-reservation-migration.test.js",
+      "mode": "100644",
+      "git_blob": "438532cfbd0331f8096b06acd45c1ede73a1c2b6",
+      "size": 726
+    },
+    {
+      "path": "test/modules/chime/chime-controller.test.js",
+      "mode": "100644",
+      "git_blob": "777625b80dd79c02452431365f2988906212c533",
+      "size": 11751
+    },
+    {
+      "path": "test/modules/chime/chime-meeting-repository.test.js",
+      "mode": "100644",
+      "git_blob": "ac4b1518b6c326beecbf3af122bcb815a92c59c3",
+      "size": 3102
+    },
+    {
+      "path": "test/modules/chime/chime-service.test.js",
+      "mode": "100644",
+      "git_blob": "da024231ac50e99bbf85ea4803fd100b68bb461b",
+      "size": 2802
+    },
+    {
+      "path": "test/modules/guidelines/guidelines-routes.test.js",
+      "mode": "100644",
+      "git_blob": "7858ffd79c90ada8a9833b09365b6b560d1b1ae7",
+      "size": 2121
+    },
+    {
+      "path": "test/modules/live-class/attendance-event-repository.test.js",
+      "mode": "100644",
+      "git_blob": "8ab548d286c4da9f65e7030a1b99d4337c83ba16",
+      "size": 1660
+    },
+    {
+      "path": "test/modules/live-class/attendance-policy.test.js",
+      "mode": "100644",
+      "git_blob": "f134fcf8b58440601b5434e425bb4f1fb64b2076",
+      "size": 4431
+    },
+    {
+      "path": "test/modules/live-class/class-review-service.test.js",
+      "mode": "100644",
+      "git_blob": "2d8808beb7f7b5a5e34efaf4943c1d2ab2abda6e",
+      "size": 9896
+    },
+    {
+      "path": "test/modules/live-class/live-class-routes.test.js",
+      "mode": "100644",
+      "git_blob": "aa3e32a632389c8587f546390a456db9dadadcf5",
+      "size": 5099
+    },
+    {
+      "path": "test/modules/live-class/live-class-service.test.js",
+      "mode": "100644",
+      "git_blob": "6b2ac4753a1f835fcf2f7d43da409350e0832972",
+      "size": 10286
+    },
+    {
+      "path": "test/modules/live-class/live-tracking-policy.test.js",
+      "mode": "100644",
+      "git_blob": "1d3960744bad07654bc5ec48376a76f2fdf133ab",
+      "size": 3454
+    },
+    {
+      "path": "test/modules/messaging/messaging-routes.test.js",
+      "mode": "100644",
+      "git_blob": "f8d6dd99b235faa831d694403dbb48c139f8f4c9",
+      "size": 2767
+    },
+    {
+      "path": "test/modules/messaging/messaging-service.test.js",
+      "mode": "100644",
+      "git_blob": "6769e5afadff92726f9b0b2f7a1b85404622c123",
+      "size": 1713
+    },
+    {
+      "path": "test/modules/notifications/class-reminder-scheduler.test.js",
+      "mode": "100644",
+      "git_blob": "388078dff074eadb7670deafff42b618b03972ec",
+      "size": 5809
+    },
+    {
+      "path": "test/modules/notifications/internal-notification-route.test.js",
+      "mode": "100644",
+      "git_blob": "15dbb1b7e10fe6f459dacfccc1acf300ccab21a0",
+      "size": 1777
+    },
+    {
+      "path": "test/modules/notifications/notification-dispatcher.test.js",
+      "mode": "100644",
+      "git_blob": "55866d4eeb082f3724fa653fc818ffd7fd74c5be",
+      "size": 7711
+    },
+    {
+      "path": "test/modules/notifications/notification-service.test.js",
+      "mode": "100644",
+      "git_blob": "b32f7af93a7f4a7f79ac1c49e62aeebfedcc17fd",
+      "size": 15460
+    },
+    {
+      "path": "test/modules/session/device-tokens.test.js",
+      "mode": "100644",
+      "git_blob": "01eae99b72ee764077f3bc0334449bc0f671601f",
+      "size": 3090
+    },
+    {
+      "path": "test/modules/session/email-registration-verification.test.js",
+      "mode": "100644",
+      "git_blob": "f7841a51380971315464355de9baa7edfad13adb",
+      "size": 6186
+    },
+    {
+      "path": "test/modules/session/jwt-service.test.js",
+      "mode": "100644",
+      "git_blob": "93b55cd075a7e01199625eb6d07414c372c258fc",
+      "size": 2471
+    },
+    {
+      "path": "test/modules/session/login.test.js",
+      "mode": "100644",
+      "git_blob": "331834abc8296dce2b4f1538ec369610bd69b716",
+      "size": 6830
+    },
+    {
+      "path": "test/modules/session/openid-token-verifier.test.js",
+      "mode": "100644",
+      "git_blob": "7b6e6c4712373e8f6b648eaeb4e17e0cc93a190a",
+      "size": 3712
+    },
+    {
+      "path": "test/modules/session/password-recovery-mail.test.js",
+      "mode": "100644",
+      "git_blob": "f2366d91b8763540af0a47513f515bb5b337d5c3",
+      "size": 1699
+    },
+    {
+      "path": "test/modules/session/social-auth.test.js",
+      "mode": "100644",
+      "git_blob": "6ee156635a40e53a92238ea4af85ae9e83ae0fb1",
+      "size": 7433
+    },
+    {
+      "path": "test/modules/session/social-identity-repository.test.js",
+      "mode": "100644",
+      "git_blob": "e169edf88834159233002e508c1a77abb0f6eeb4",
+      "size": 2907
+    },
+    {
+      "path": "test/modules/shared/pricing-policy.test.js",
+      "mode": "100644",
+      "git_blob": "b22cdd4732e524f95552656924d676b35cc2b4df",
+      "size": 1436
+    },
+    {
+      "path": "test/modules/users/account-deletion-email-challenge.test.js",
+      "mode": "100644",
+      "git_blob": "6afe1557336aae4cd777ca591392a9781affcf53",
+      "size": 3264
+    },
+    {
+      "path": "test/modules/users/account-deletion.test.js",
+      "mode": "100644",
+      "git_blob": "aad7fd85fa7de613d5762304c33e14673e619ff4",
+      "size": 11845
+    },
+    {
+      "path": "test/modules/users/admin-user-management.test.js",
+      "mode": "100644",
+      "git_blob": "05d1b02ba6b58768acc9f5e6b91cf776da6794d5",
+      "size": 10016
+    },
+    {
+      "path": "test/modules/users/avatar-upload-service.test.js",
+      "mode": "100644",
+      "git_blob": "8b54291cf0e1a23c04b99caa0568e259ec670d5f",
+      "size": 5303
+    },
+    {
+      "path": "test/modules/users/credit-amount-migration.test.js",
+      "mode": "100644",
+      "git_blob": "0566b86306206586f4c2d9358141128c0bf64144",
+      "size": 900
+    },
+    {
+      "path": "test/modules/users/credit-currency.test.js",
+      "mode": "100644",
+      "git_blob": "b0b0efb42221dce2c7048a66ee51fe015953bec6",
+      "size": 541
+    },
+    {
+      "path": "test/modules/users/currency-display-service.test.js",
+      "mode": "100644",
+      "git_blob": "e51fb4451a8b6c0f9e7c61ab0de7cad2ef334c41",
+      "size": 2408
+    },
+    {
+      "path": "test/modules/users/logic.test.js",
+      "mode": "100644",
+      "git_blob": "c5f0b1e4e814b3cd96dbe067485357f3af5c325d",
+      "size": 3603
+    },
+    {
+      "path": "test/modules/users/payout-management-service.test.js",
+      "mode": "100644",
+      "git_blob": "524fc8c8ec32407c623bbab6c00a74158b875607",
+      "size": 5507
+    },
+    {
+      "path": "test/modules/users/social-registration.test.js",
+      "mode": "100644",
+      "git_blob": "394bf0cad7f19432c420c290702b7862fb0b8385",
+      "size": 3461
+    },
+    {
+      "path": "test/modules/users/student-credit-repository.test.js",
+      "mode": "100644",
+      "git_blob": "8c41eed15a06c836a1c73728524df88cd2dd93ab",
+      "size": 3956
+    },
+    {
+      "path": "test/modules/users/student-subscribe-contract.test.js",
+      "mode": "100644",
+      "git_blob": "47d27592f1cfd1227725502b22bcd90a94be8676",
+      "size": 1768
+    },
+    {
+      "path": "test/modules/users/student-subscribed-teachers-contract.test.js",
+      "mode": "100644",
+      "git_blob": "5c86685125d1b0f34d69a973037cfc9cf61d0e2d",
+      "size": 1764
+    },
+    {
+      "path": "test/modules/users/student-subscription-activation.test.js",
+      "mode": "100644",
+      "git_blob": "2f1c5d31475795d123970d1a4225227f897dc8d5",
+      "size": 2148
+    },
+    {
+      "path": "test/modules/users/student-subscription-credits.test.js",
+      "mode": "100644",
+      "git_blob": "1a6be8ec082bc9ace571e6c805d3504bd81aed8f",
+      "size": 1014
+    },
+    {
+      "path": "test/modules/users/student-subscription-cycle-anchor.test.js",
+      "mode": "100644",
+      "git_blob": "737b833d18fecd08bc3c16af7dbc117e95709207",
+      "size": 3005
+    },
+    {
+      "path": "test/modules/users/students-cancel-subscription-route.test.js",
+      "mode": "100644",
+      "git_blob": "44aab3010620af9c07431fb36607a7479b7553a8",
+      "size": 1980
+    },
+    {
+      "path": "test/modules/users/teacher-avatar-signing.test.js",
+      "mode": "100644",
+      "git_blob": "c93f7cd1ffd8144be7b44ca69c11a2926afc9f19",
+      "size": 1587
+    },
+    {
+      "path": "test/modules/users/teacher-onboarding-service.test.js",
+      "mode": "100644",
+      "git_blob": "35cf6af6259e8373b7cae16466d1804ab81f2b29",
+      "size": 1062
+    },
+    {
+      "path": "test/modules/users/teacher-payout-onboarding-service.test.js",
+      "mode": "100644",
+      "git_blob": "3b382e3750076e8da8fe91a105b270a632d094a0",
+      "size": 4724
+    },
+    {
+      "path": "test/modules/users/teacher-profile-update.test.js",
+      "mode": "100644",
+      "git_blob": "490f7fe4564d4d0faae671a5dd68dd525d633b30",
+      "size": 1430
+    },
+    {
+      "path": "test/modules/users/teacher-settlement-pricing-service.test.js",
+      "mode": "100644",
+      "git_blob": "330d333f9f4a5e1007204a22a80581e4fc9d48b4",
+      "size": 2381
+    },
+    {
+      "path": "test/modules/users/teacher-students-service.test.js",
+      "mode": "100644",
+      "git_blob": "12fda5be461f442882c501ec5550affdb37ff4dc",
+      "size": 6699
+    },
+    {
+      "path": "test/modules/users/teacher-tax-compliance-service.test.js",
+      "mode": "100644",
+      "git_blob": "7ba0d47c9742700a06ec6e00f9c9271ae7b68729",
+      "size": 4888
+    },
+    {
+      "path": "test/modules/users/teacher-validator.test.js",
+      "mode": "100644",
+      "git_blob": "811e97a945e35a41ddfd9969b148aeca53aca0ee",
+      "size": 1445
+    },
+    {
+      "path": "test/modules/users/users-profile-route.test.js",
+      "mode": "100644",
+      "git_blob": "78302135a2bc2a05aad166ca136c13d32b63b65d",
+      "size": 2051
+    },
+    {
+      "path": "test/plugins/support.test.js",
+      "mode": "100644",
+      "git_blob": "e71ad244fbee06933218eb9b3a27f1502dfff265",
+      "size": 649
+    },
+    {
+      "path": "test/routes/example.test.js",
+      "mode": "100644",
+      "git_blob": "4909a3a212f29084e16820e7702251abf7809a22",
+      "size": 584
+    },
+    {
+      "path": "test/routes/payments-webhook.test.js",
+      "mode": "100644",
+      "git_blob": "c93ceedb46e09db2a994dbafb1b5ad662121b1fa",
+      "size": 1188
+    },
+    {
+      "path": "test/routes/root.test.js",
+      "mode": "100644",
+      "git_blob": "6fac9fc1d1187e4a4d82601f6bb600306d35ef8f",
+      "size": 604
+    },
+    {
+      "path": "test/routes/students.test.js",
+      "mode": "100644",
+      "git_blob": "a1dbacfd1afd254eb29b45522eda11f53c18f257",
+      "size": 10660
+    },
+    {
+      "path": "test/routes/teachers.test.js",
+      "mode": "100644",
+      "git_blob": "e96c14c2dc87678ada2df8be4f27dea4e3746854",
+      "size": 19698
+    },
+    {
+      "path": "test/scripts/db-sync-pathways.test.js",
+      "mode": "100644",
+      "git_blob": "551aa0107f6667080315238414977a1288539f14",
+      "size": 4407
+    },
+    {
+      "path": "test/scripts/process-subscription-renewals.test.js",
+      "mode": "100644",
+      "git_blob": "65f1a21901e2836f49d3b03e58227a3bc7fe952a",
+      "size": 2934
+    },
+    {
+      "path": "test/workers/class-review-worker.test.js",
+      "mode": "100644",
+      "git_blob": "d93e9417406ef591a648a6e69c3258b296b249bd",
+      "size": 1960
+    },
+    {
+      "path": "test/workers/slot-horizon-maintainer.test.js",
+      "mode": "100644",
+      "git_blob": "431fef9a6a535cfa9712c8f2dd7b2f21f08f8379",
+      "size": 660
+    },
+    {
+      "path": "workers/booking-sweep.js",
+      "mode": "100644",
+      "git_blob": "7635f9d2cc85c2133959063bc9549d5c80f28b85",
+      "size": 2652
+    },
+    {
+      "path": "workers/class-reminder-scheduler.js",
+      "mode": "100644",
+      "git_blob": "96ec2e4b3e8b82b9674553b9e4b9dd44724d2e8e",
+      "size": 2388
+    },
+    {
+      "path": "workers/class-review-worker.js",
+      "mode": "100644",
+      "git_blob": "c253915d7fd2266fd9ad4bdf44f3260e7efc7404",
+      "size": 8377
+    },
+    {
+      "path": "workers/notification-dispatcher.js",
+      "mode": "100644",
+      "git_blob": "486a2856e4504d2bda43630d2bee45817459df8a",
+      "size": 8620
+    },
+    {
+      "path": "workers/slot-horizon-maintainer.js",
+      "mode": "100644",
+      "git_blob": "55ab4f0a7d7ee9ecb0451ecb3f2ea5c187b387ec",
+      "size": 2543
+    },
+    {
+      "path": "workers/wallet-credit-reservation-worker.js",
+      "mode": "100644",
+      "git_blob": "400f189498a849f9c4790bb3cffbcf4ee9bd4040",
+      "size": 1434
+    }
+  ]
+}
