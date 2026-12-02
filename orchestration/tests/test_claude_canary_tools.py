@@ -1,11 +1,20 @@
+import importlib.util
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
 import unittest
-sys.path.insert(0,str(Path(__file__).resolve().parents[2]/"scripts"))
-import claude_canary_tools as c
+SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "claude_canary_tools.py"
+
+def load_canary_tools():
+    spec = importlib.util.spec_from_file_location("_jarvis_canary_tools_fixture", SCRIPT)
+    if spec is None or spec.loader is None:
+        raise ImportError("canary tools loader unavailable")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+c = load_canary_tools()
 
 
 class CanaryToolsTests(unittest.TestCase):
@@ -21,6 +30,12 @@ class CanaryToolsTests(unittest.TestCase):
 
     def emit(self,payload):
         return c.capture(self.root,json.dumps(payload).encode())
+
+    def test_import_does_not_mutate_discovery_path(self):
+        before = list(sys.path)
+        module = load_canary_tools()
+        self.assertEqual(sys.path, before)
+        self.assertEqual(module.PHASES, c.PHASES)
 
     def test_prepare_only_new_paths_and_explicit_empty_mcp(self):
         other=Path(c.prepare(self.parent)["root"])

@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 import fcntl
 import hashlib
 import hmac
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -20,8 +21,15 @@ import sys
 import tempfile
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "orchestration"))
-from hook_metadata import project_metadata
+# Resolve the checked-out sibling by exact file path. Do not change global
+# module search order: unittest discovery has same-named modules elsewhere.
+_metadata_path = Path(__file__).resolve().parents[1] / "orchestration" / "hook_metadata.py"
+_metadata_spec = importlib.util.spec_from_file_location("_jarvis_canary_hook_metadata", _metadata_path)
+if _metadata_spec is None or _metadata_spec.loader is None:
+    raise ImportError("hook metadata loader unavailable")
+_metadata = importlib.util.module_from_spec(_metadata_spec)
+_metadata_spec.loader.exec_module(_metadata)
+project_metadata = _metadata.project_metadata
 
 MAX_INPUT = 256 * 1024
 MAX_LOG = 256 * 1024
