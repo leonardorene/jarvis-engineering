@@ -6,6 +6,7 @@ or provider authorization is performed here. New sessions/process groups can
 escape this mechanism. This is not a sandbox or a full process-tree audit.
 """
 import argparse
+import errno
 import json
 import math
 import os
@@ -46,6 +47,27 @@ def _members(pgid):
         if int(group) == pgid and not status.startswith("Z"):
             live.append(int(pid))
     return live
+
+
+def _signal_group(pgid, sig):
+    """Signal the unreaped leader's group, verifying Darwin's zombie-only EPERM.
+
+    EPERM is never ignored when live membership is present or unknown.
+    Call only while the guardian has not been reaped. Final quiescence and
+    reaping remain separate mandatory checks in supervise().
+    """
+    try:
+        os.killpg(pgid, sig)
+        return True
+    except ProcessLookupError:
+        return True
+    except OSError as exc:
+        if exc.errno != errno.EPERM:
+            return False
+        try:
+            return not _members(pgid)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            return False
 
 
 def supervise(argv, *, timeout=60.0, grace=3.0):
@@ -105,19 +127,9 @@ def supervise(argv, *, timeout=60.0, grace=3.0):
             # unreaped leader protects the group identity during cleanup.
             clean = True
             if out["reason"] != "command_completed":
-                try:
-                    os.killpg(guardian.pid, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
-                except OSError:
-                    clean = False
+                clean = _signal_group(guardian.pid, signal.SIGTERM) and clean
                 time.sleep(grace)
-            try:
-                os.killpg(guardian.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            except OSError:
-                clean = False
+            clean = _signal_group(guardian.pid, signal.SIGKILL) and clean
             try:
                 guardian.wait(timeout=3)
                 deadline = time.monotonic() + 2

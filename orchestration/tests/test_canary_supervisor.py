@@ -1,10 +1,14 @@
+import errno
 import importlib.util
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
+from unittest.mock import patch
 
 SCRIPT=Path(__file__).resolve().parents[2]/"scripts"/"canary_supervisor.py"
 spec=importlib.util.spec_from_file_location("_jarvis_canary_supervisor",SCRIPT)
@@ -66,3 +70,64 @@ class CanarySupervisorTests(unittest.TestCase):
         for t in (0,61,float("nan")):
             with self.assertRaises(ValueError):
                 s.supervise([sys.executable,"-c","pass"],timeout=t)
+
+    def test_zombie_only_group_eperm_regression(self):
+        # Exercise a real unreaped group leader, then reproduce the observed
+        # Darwin signal error on Linux too. Never signal a reaped PID.
+        leader=subprocess.Popen([sys.executable,"-c","pass"],start_new_session=True)
+        try:
+            deadline=time.monotonic()+5
+            while time.monotonic()<deadline:
+                ps=subprocess.run(["/bin/ps","-o","stat=","-p",str(leader.pid)],
+                                  capture_output=True,text=True,timeout=2)
+                if ps.stdout.strip().startswith("Z"):
+                    break
+                time.sleep(0.02)
+            else:
+                self.fail("fixture leader did not become a zombie")
+            self.assertEqual(s._members(leader.pid),[])
+            with patch.object(s.os,"killpg",side_effect=PermissionError(errno.EPERM,"fixture")) as kill:
+                for sig in (signal.SIGTERM,signal.SIGKILL):
+                    self.assertTrue(s._signal_group(leader.pid,sig))
+                self.assertEqual(kill.call_count,2)
+        finally:
+            try:
+                leader.wait(timeout=2)
+            except subprocess.TimeoutExpired:
+                leader.kill()
+                leader.wait(timeout=2)
+
+    def test_eperm_live_or_unverified_members_remains_failure(self):
+        with patch.object(s.os,"killpg",side_effect=PermissionError(errno.EPERM,"fixture")):
+            with patch.object(s,"_members",return_value=[456]):
+                self.assertFalse(s._signal_group(123,signal.SIGKILL))
+            for error in (OSError("fixture"),ValueError("fixture"),subprocess.TimeoutExpired("ps",2)):
+                with patch.object(s,"_members",side_effect=error):
+                    self.assertFalse(s._signal_group(123,signal.SIGKILL))
+
+    def test_other_signal_errors_not_reclassified(self):
+        with patch.object(s.os,"killpg",side_effect=OSError(errno.EINVAL,"fixture")):
+            with patch.object(s,"_members",return_value=[]) as members:
+                self.assertFalse(s._signal_group(123,signal.SIGKILL))
+                members.assert_not_called()
+
+    def test_eperm_after_term_preserves_original_exit_status(self):
+        # Let real TERM/KILL operate, but reproduce EPERM when a signal
+        # targets an already non-runnable group. The final wait and ps
+        # checks must still run through the ordinary supervision path.
+        real_killpg=os.killpg
+        calls=[]
+        def darwin_like(pgid,sig):
+            if not s._members(pgid):
+                calls.append(sig)
+                raise PermissionError(errno.EPERM,"fixture")
+            return real_killpg(pgid,sig)
+        with patch.object(s.os,"killpg",side_effect=darwin_like):
+            result=s.supervise([sys.executable,"-c","raise SystemExit(3)"],timeout=5,grace=0.3)
+        self.assertEqual(result["status"],"BLOCKED",result)
+        self.assertEqual(result["reason"],"command_failed",result)
+        self.assertEqual(result["command_returncode"],3)
+        self.assertTrue(result["group_quiescent"],result)
+        self.assertEqual(result["launch_attempts"],1)
+        # Scheduler timing need not produce the injected error here;
+        # the zombie-only unit regression above forces that branch.
