@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from continuity_authority import OfflineAuthority, artifact_digest, project, digest
+from continuity_authority import OfflineAuthority, artifact_digest, project, digest, root_epoch, graph
 from continuity_journal import ContinuityJournal
 from budget_capacity import reserve, reconcile, _hold_digest
 from test_budget_capacity import record, plan as budget_plan
@@ -84,8 +84,12 @@ class AuthorityTests(unittest.TestCase):
     def consume(self, claim, key="start"):
         return self.call("consume", key, activity="a", reservation_id="r1", claim_id=claim)
 
-    def enable_role_contract(self):
+    def enable_role_contract(self, failover=False):
         self.plan["roles"]={"root":"fixture-root","executor":"fixture-agent","reviewer":"fixture-reviewer"}
+        if failover:
+            self.plan["root_failover"] = [
+                {"id": "fixture-root", "provider": "claude", "account_id": "acct-1", "budget": budget_plan()},
+                {"id": "fallback-root", "provider": "codex", "account_id": "acct-1", "budget": budget_plan()}]
         directory=self.root/"role-journal";directory.mkdir()
         self.journal=ContinuityJournal(directory);self.journal.initialize()
         self.authority=OfflineAuthority(self.journal,self.root,self.observe,lambda:NOW)
@@ -93,6 +97,8 @@ class AuthorityTests(unittest.TestCase):
         def observe(operation, identity, activity, request, checkpoint):
             fact=self.observe(operation,identity,activity,request,checkpoint)
             fact["controller_id"]="fixture-root"
+            if failover:
+                fact["controller_epoch"] = 0
             if operation=="finish":
                 handoff={"mission_id":self.plan["mission_id"],"plan_digest":digest(self.plan),
                          "claim_id":request["claim_id"],"revision":identity["revision"],
@@ -110,6 +116,92 @@ class AuthorityTests(unittest.TestCase):
         self.authority.observe=observe
         self.assertEqual(self.call("publish","publish",manifest=self.checkpoint)["decision"],"published")
         self.assertEqual(reserve(self.journal,"r1",self.plan["mission_digest"],self.record,budget_plan(),NOW)["decision"],"held")
+
+    def root_observation(self, **changes):
+        manifest = self.artifact("supervisor.json", "independent synthetic root failure and fencing")
+        def observe(context):
+            return {"source": "trusted_offline_fixture", "context_digest": digest(context),
+                    "checked_at": NOW.isoformat(), "security_violation": False,
+                    "failure_kind": "provider_quota_exhausted", "old_root_fenced": True,
+                    "children_quiescent": True, "authorization_verified": True,
+                    "candidate_identity_verified": True, "manifest": manifest,
+                    "provider_record": self.record, **changes}
+        return observe
+
+    def test_root_rotation_preserves_started_claim_and_rejects_old_root(self):
+        self.enable_role_contract(failover=True)
+        claim = self.claim()
+        self.assertEqual(self.consume(claim)["decision"], "start_recorded")
+        before = project(self.journal.read(), self.plan)
+        result = self.authority.rotate_root(self.plan, "rotate", self.root_observation())
+        self.assertEqual(result["decision"], "rotated", result)
+        self.assertIs(result["authorizes_execution"], False)
+        self.assertEqual(project(self.journal.read(), self.plan), before)
+        self.assertEqual(root_epoch(self.journal.read(), self.plan),
+                         {"id": "fallback-root", "epoch": 1})
+        self.assertEqual(self.consume(claim, "old-root")["reason"], "root_identity_unverified")
+        self.role_changes = {"fact": {"controller_id": "fallback-root", "controller_epoch": 0}}
+        self.assertEqual(self.consume(claim, "wrong-epoch")["reason"], "root_epoch_unverified")
+        self.role_changes = {"fact": {"controller_id": "fallback-root", "controller_epoch": 1}}
+        self.assertEqual(self.consume(claim, "new-root")["decision"], "defer")
+        self.assertEqual(self.call("uncertain", "record-cut", activity="a", claim_id=claim,
+                                   verdict="uncertain")["decision"], "recorded")
+        self.assertEqual(project(self.journal.read(), self.plan)["activities"]["a"]["state"], "uncertain")
+        self.assertEqual(sum(e["kind"] == "ec:consume" for e in self.journal.read()), 1)
+        self.assertEqual(self.authority.rotate_root(self.plan, "rotate", self.root_observation())["reason"],
+                         "root_rotation_already_recorded")
+        self.assertEqual(self.authority.rotate_root(self.plan, "again", self.root_observation())["reason"],
+                         "no_preauthorized_root_remaining")
+
+    def test_root_rotation_fails_closed_on_unverified_facts_and_capacity(self):
+        self.enable_role_contract(failover=True)
+        cases = (
+            ({"old_root_fenced": False}, "root_fencing_or_authorization_unverified"),
+            ({"children_quiescent": False}, "root_fencing_or_authorization_unverified"),
+            ({"authorization_verified": False}, "root_fencing_or_authorization_unverified"),
+            ({"candidate_identity_verified": False}, "root_fencing_or_authorization_unverified"),
+            ({"security_violation": True}, "root_failure_not_eligible"),
+            ({"failure_kind": "budget_exhausted"}, "root_failure_not_eligible"),
+            ({"context_digest": "bad"}, "supervisor_observation_unverified"),
+            ({"checked_at": "2026-11-29T19:15:00Z"}, "supervisor_observation_stale"),
+            ({"provider_record": record(weekly=95)}, "replacement_capacity_unverified"),
+            ({"manifest": self.checkpoint}, "independent_supervisor_evidence_required"),
+        )
+        for index, (changes, reason) in enumerate(cases):
+            with self.subTest(changes=changes):
+                result = self.authority.rotate_root(self.plan, "bad-" + str(index),
+                                                    self.root_observation(**changes))
+                self.assertEqual(result["reason"], reason, result)
+                self.assertIs(result["authorizes_execution"], False)
+        self.assertEqual(root_epoch(self.journal.read(), self.plan)["epoch"], 0)
+        self.assertFalse(any(e["kind"] == "root:rotate" for e in self.journal.read()))
+
+    def test_concurrent_root_rotation_records_one_transfer(self):
+        self.enable_role_contract(failover=True)
+        observe = self.root_observation()
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            results = list(pool.map(lambda i: self.authority.rotate_root(
+                self.plan, "rotate-" + str(i), observe), range(8)))
+        self.assertEqual(sum(r["decision"] == "rotated" for r in results), 1, results)
+        self.assertEqual(sum(e["kind"] == "root:rotate" for e in self.journal.read()), 1)
+
+    def test_root_policy_rejects_same_provider_and_role_collisions(self):
+        self.enable_role_contract(failover=True)
+        for patch in ({"provider": "claude"}, {"id": "fixture-reviewer"}, {"id": "fixture-agent"}):
+            plan = copy.deepcopy(self.plan)
+            plan["root_failover"][1].update(patch)
+            with self.assertRaises(ValueError):
+                graph(plan)
+
+    def test_root_rotation_never_overrides_stop_or_corrupt_checkpoint(self):
+        self.enable_role_contract(failover=True)
+        (self.root / "checkpoint.txt").write_text("tampered")
+        result = self.authority.rotate_root(self.plan, "drift", self.root_observation())
+        self.assertEqual(result["decision"], "reject", result)
+        (self.root / "checkpoint.txt").write_text("initial")
+        self.assertEqual(self.call("stop", "stop")["decision"], "stopped")
+        self.assertEqual(self.authority.rotate_root(self.plan, "stopped", self.root_observation())["reason"],
+                         "mission_stopped_or_checkpoint_missing")
 
     def test_role_contract_requires_assigned_executor_and_root(self):
         self.enable_role_contract()
