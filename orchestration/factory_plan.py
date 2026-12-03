@@ -10,7 +10,7 @@ from providers import mission_digest, norm_scope
 from validate import validate, ROOT
 
 
-def compile_plan(mission, activities, resources, caps, environment, *, roles=None):
+def compile_plan(mission, activities, resources, caps, environment, *, roles=None, root_failover=None):
     if not isinstance(mission, dict) or validate("mission", mission):
         raise ValueError("canonical mission invalid")
     if not mission["acceptance_criteria"]:
@@ -59,6 +59,8 @@ def compile_plan(mission, activities, resources, caps, environment, *, roles=Non
             "resource_requirements": deepcopy(resources), "quality_requirements": quality}
     if roles is not None:
         plan["roles"] = deepcopy(roles)
+    if root_failover is not None:
+        plan["root_failover"] = deepcopy(root_failover)
     graph(plan)
     return plan
 
