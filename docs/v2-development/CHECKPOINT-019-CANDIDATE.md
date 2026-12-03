@@ -1,5 +1,7 @@
 # CP019 candidate — offline root authority handoff
 
+> **SUPERSEDED BASELINE — DO NOT MERGE OR RELEASE.** This candidate was authored against the remotely available Jarvis 2.x CP018, not the canonical Jarvis 3.0 RC2. Preserve it solely as historical design/test reference. See [BASELINE-CORRECTION-3.0.md](BASELINE-CORRECTION-3.0.md) for the migration and acceptance plan. No checkpoint number in this branch is reserved for Jarvis 3.0.
+
 Base: CP018, b3634225a49288c865e56bb6b5fb10ef8d507eff.
 Mode: offline synthetic fixtures only. Native autonomous operation remains NO-GO.
 This branch does not activate a daemon, launch a provider, modify a vault, or deploy Sinali.
