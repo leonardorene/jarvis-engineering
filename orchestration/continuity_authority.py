@@ -64,13 +64,16 @@ def identity_ok(value):
 def graph(plan):
     """Validate an immutable activity DAG; do not accept caller snapshots."""
     required = {"mission_id", "mission_digest", "activities", "budget_cap_pp", "resource_requirements", "quality_requirements", "environment", "mission_scope"}
-    if not isinstance(plan, dict) or set(plan) not in (required, required | {"roles"}):
+    if not isinstance(plan, dict) or set(plan) not in (required, required | {"roles"},
+                                                       required | {"roles", "root_failover"}):
         raise ValueError("invalid plan")
     if "roles" in plan:
         roles = plan["roles"]
         if (not isinstance(roles, dict) or set(roles) != {"root", "executor", "reviewer"}
                 or not all(ident(v) for v in roles.values()) or len(set(roles.values())) != 3):
             raise ValueError("distinct pinned root, executor and reviewer required")
+    if "root_failover" in plan:
+        validate_root_policy(plan)
     if not ident(plan["mission_id"]) or not (isinstance(plan["mission_digest"], str) and re.fullmatch(r"sha256:[a-f0-9]{64}", plan["mission_digest"])):
         raise ValueError("invalid mission identity")
     scope = plan["mission_scope"]
@@ -261,12 +264,143 @@ def project(events, plan):
     return state
 
 
+ROOT_ROTATION = "root:rotate"
+ROOT_FAILURES = frozenset({"provider_quota_exhausted", "provider_unavailable", "root_process_lost"})
+
+
+def validate_root_policy(plan):
+    """Explicit, immutable, cross-provider root candidates; no automatic spend."""
+    rows = plan["root_failover"]
+    roles = plan["roles"]
+    if not isinstance(rows, list) or len(rows) < 2:
+        raise ValueError("at least two preauthorized root candidates required")
+    ids, provider_names = set(), set()
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {"id", "provider", "account_id", "budget"}
+                or not ident(row["id"]) or not ident(row["account_id"])
+                or row["provider"] not in ("claude", "codex")
+                or row["id"] in ids or row["provider"] in provider_names
+                or row["id"] in (roles["executor"], roles["reviewer"])):
+            raise ValueError("invalid or shared-provider root candidate")
+        budget_capacity._plan(row["budget"])
+        ids.add(row["id"])
+        provider_names.add(row["provider"])
+    if rows[0]["id"] != roles["root"]:
+        raise ValueError("initial root must match first candidate")
+
+
+def root_epoch(events, plan):
+    """Reconstruct the sole synthetic controller from the same authority journal."""
+    roles = plan.get("roles")
+    if roles is None:
+        return None
+    policy = plan.get("root_failover")
+    state = {"id": roles["root"], "epoch": 0}
+    for event in events:
+        if event["kind"] != ROOT_ROTATION:
+            continue
+        payload = event["payload"]
+        if payload.get("mission_id") != plan["mission_id"]:
+            continue
+        index = state["epoch"] + 1
+        if (not policy or index >= len(policy)
+                or payload.get("plan_digest") != digest(plan)
+                or payload.get("previous") != state
+                or payload.get("next") != {"id": policy[index]["id"], "epoch": index}):
+            raise ValueError("invalid root authority history")
+        state = payload["next"]
+    return state
+
+
 class OfflineAuthority:
     def __init__(self, journal, evidence_root, observe, clock=None):
         self.journal = journal
         self.root = Path(evidence_root)
         self.observe = observe
         self.clock = clock or (lambda: datetime.now(timezone.utc))
+
+    def rotate_root(self, plan, request_id, observe):
+        """Offline supervisor transaction. Never launches or authorizes a provider.
+
+        Observe is an independent trusted-controller fixture, not root output.
+        The old root must be fenced and children quiesced before transfer. Claims,
+        budgets, roles and immutable mission scope remain in the existing journal.
+        """
+        try:
+            graph(plan)
+            if "root_failover" not in plan or not ident(request_id):
+                return _result("reject", "root_failover_not_configured")
+            event_id = "root:rotate:" + plan["mission_id"] + ":" + request_id
+
+            def decide(events):
+                def defer(reason):
+                    return _result("defer", reason), None
+
+                if any(e["event_id"] == event_id for e in events):
+                    return defer("root_rotation_already_recorded")
+                state = project(events, plan)
+                current = root_epoch(events, plan)
+                index = current["epoch"] + 1
+                if state["stopped"] or state["checkpoint"] is None:
+                    return defer("mission_stopped_or_checkpoint_missing")
+                if index >= len(plan["root_failover"]):
+                    return defer("no_preauthorized_root_remaining")
+                candidate = plan["root_failover"][index]
+                verify_manifest(self.root, state["checkpoint"])
+                # Never erase or reissue active claims on rotation. The new root
+                # must reconcile them using existing authority operations.
+                context = {"mission_id": plan["mission_id"], "plan_digest": digest(plan),
+                           "journal_tip": events[-1]["digest"],
+                           "checkpoint_digest": digest(state["checkpoint"]),
+                           "activity_digest": digest(state["activities"]),
+                           "previous": current, "candidate_id": candidate["id"]}
+                fact = observe(deepcopy(context))
+                now = self.clock()
+                if (not isinstance(fact, dict)
+                        or fact.get("source") != "trusted_offline_fixture"
+                        or fact.get("context_digest") != digest(context)):
+                    return defer("supervisor_observation_unverified")
+                checked = providers._aware(fact.get("checked_at"))
+                if checked is None or not 0 <= (now - checked).total_seconds() <= 60:
+                    return defer("supervisor_observation_stale")
+                if (fact.get("security_violation") is not False
+                        or fact.get("failure_kind") not in ROOT_FAILURES):
+                    return defer("root_failure_not_eligible")
+                if any(fact.get(k) is not True for k in
+                       ("old_root_fenced", "children_quiescent", "authorization_verified",
+                        "candidate_identity_verified")):
+                    return defer("root_fencing_or_authorization_unverified")
+                proof = fact.get("manifest")
+                verify_manifest(self.root, proof)
+                if not set(proof.values()).isdisjoint(state["checkpoint"].values()):
+                    return defer("independent_supervisor_evidence_required")
+                capacity = budget_capacity.evaluate(
+                    fact.get("provider_record"), candidate["budget"],
+                    budget_capacity.active_holds(events).values(), now)
+                if (capacity["decision"] != "capacity_candidate"
+                        or capacity.get("provider") != candidate["provider"]
+                        or capacity.get("account_id") != candidate["account_id"]):
+                    return defer("replacement_capacity_unverified")
+                # Historical holds remain cumulative, including released holds.
+                for kind in budget_capacity.WINDOWS:
+                    consumed = sum((sum(budget_capacity._plan(e["payload"]["plan"])[kind].values())
+                                    for e in events if e["kind"] == budget_capacity.EVENT
+                                    and e["payload"].get("mission_digest") == plan["mission_digest"]),
+                                   Decimal(0))
+                    requested = sum(budget_capacity._plan(candidate["budget"])[kind].values())
+                    if consumed + requested > budget_capacity._pp(plan["budget_cap_pp"][kind]):
+                        return defer("cumulative_mission_cap_exceeded")
+                next_root = {"id": candidate["id"], "epoch": index}
+                payload = {**context, "next": next_root, "failure_kind": fact["failure_kind"],
+                           "manifest": proof, "checked_at": fact["checked_at"],
+                           "capacity": capacity}
+                return (_result("rotated", "synthetic_root_authority_transferred",
+                                root=next_root),
+                        (event_id, ROOT_ROTATION, payload))
+
+            return self.journal.transact(decide)
+        except (JournalError, OSError, ValueError, TypeError, KeyError, AttributeError, OverflowError):
+            return _result("reject", "invalid_or_unverified_root_transition")
 
     def apply(self, plan, operation, request_id, identity, activity=None,
               manifest=None, reservation_id=None, claim_id=None, verdict=None, boundary_digest=None):
@@ -317,8 +451,14 @@ class OfflineAuthority:
                         or observation.get("request_digest") != digest(stable)
                         or observation.get("checkpoint_digest") != digest(state["checkpoint"])):
                     return answer("defer", "verified_identity_unavailable")
-                if roles is not None and observation.get("controller_id") != roles["root"]:
-                    return answer("defer", "root_identity_unverified")
+                if roles is not None:
+                    controller = root_epoch(events, plan)
+                    if observation.get("controller_id") != controller["id"]:
+                        return answer("defer", "root_identity_unverified")
+                    if "root_failover" in plan and (
+                            type(observation.get("controller_epoch")) is not int
+                            or observation["controller_epoch"] != controller["epoch"]):
+                        return answer("defer", "root_epoch_unverified")
                 now = self.clock()
                 checked = providers._aware(observation.get("checked_at"))
                 until = providers._aware(observation.get("valid_until"))
